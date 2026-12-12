@@ -1,0 +1,122 @@
+#!/bin/bash
+
+# Horizon (Minecraft: Java Edition 26.4 in Rust) - PortMaster launcher
+# for R36S-class aarch64 handhelds (ArkOS / JELOS / ROCKNIX + PortMaster).
+#
+# Native aarch64 build: no emulator or VM runtime. The weston_pkg runtime
+# provides the headless compositor the client window renders into.
+# Asset payload: assets.zip (built by ports/r36s/make-assets-zip.sh from
+# the player's own jar + launcher asset store) is extracted on first run
+# to .horizon-client/26.4/ inside the port folder, then handed to the
+# game with --resources. Saves/config/home also live in the port folder:
+# back it up to keep your worlds.
+#
+# Optional tweaks: create horizon.env next to this script (or override
+# the environment) for HORIZON_RENDER_DISTANCE (default 6) and
+# WGPU_BACKEND (default vulkan).
+
+XDG_DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
+
+if [ -d "/opt/system/Tools/PortMaster/" ]; then
+  controlfolder="/opt/system/Tools/PortMaster"
+elif [ -d "/opt/tools/PortMaster/" ]; then
+  controlfolder="/opt/tools/PortMaster"
+elif [ -d "$XDG_DATA_HOME/PortMaster/" ]; then
+  controlfolder="$XDG_DATA_HOME/PortMaster"
+else
+  controlfolder="/roms/ports/PortMaster"
+fi
+
+source $controlfolder/control.txt
+[ -f "${controlfolder}/mod_${CFW_NAME}.txt" ] && source "${controlfolder}/mod_${CFW_NAME}.txt"
+get_controls
+
+GAMEDIR="/$directory/ports/horizon"
+cd "$GAMEDIR" || exit 1
+
+# Uncomment the following file to log the output, for debugging purpose
+> "$GAMEDIR/Launcherlog.txt" && exec > >(tee "$GAMEDIR/Launcherlog.txt") 2>&1
+
+# Optional user overrides (render distance, wgpu backend, ...).
+[ -f "$GAMEDIR/horizon.env" ] && source "$GAMEDIR/horizon.env"
+
+# Mount the Weston runtime (headless compositor for the game window).
+weston_dir=/tmp/weston
+$ESUDO mkdir -p "${weston_dir}"
+weston_runtime="weston_pkg_0.2"
+if [ ! -f "$controlfolder/libs/${weston_runtime}.squashfs" ]; then
+  if [ ! -f "$controlfolder/harbourmaster" ]; then
+    pm_message "This port requires the latest PortMaster to run, please go to https://portmaster.games/ for more info."
+    sleep 5
+    exit 1
+  fi
+  $ESUDO $controlfolder/harbourmaster --quiet --no-check runtime_check "${weston_runtime}.squashfs"
+fi
+if [[ "$PM_CAN_MOUNT" != "N" ]]; then
+    $ESUDO umount "${weston_dir}" 2>/dev/null
+fi
+$ESUDO mount "$controlfolder/libs/${weston_runtime}.squashfs" "${weston_dir}"
+
+# Bundled aarch64 shared libraries staged by package-portmaster.sh take
+# precedence over any system copies (ArkOS ships few of them).
+export LD_LIBRARY_PATH="$GAMEDIR/libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+# First run: extract the asset payload the game loads via --resources.
+ASSETS_DIR="$GAMEDIR/.horizon-client/26.4"
+if [ ! -f "$ASSETS_DIR/registries.json" ]; then
+  if [ ! -f "$GAMEDIR/assets.zip" ]; then
+    pm_message "assets.zip is missing. Generate it on your PC with ports/r36s/make-assets-zip.sh and copy it into the horizon port folder."
+    sleep 5
+    exit 1
+  fi
+  echo "Extracting assets.zip (first run, this can take a few minutes)..."
+  mkdir -p "$ASSETS_DIR.tmp"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q -o "$GAMEDIR/assets.zip" -d "$ASSETS_DIR.tmp"
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -m zipfile -e "$GAMEDIR/assets.zip" "$ASSETS_DIR.tmp"
+  elif command -v busybox >/dev/null 2>&1; then
+    busybox unzip -q -o "$GAMEDIR/assets.zip" -d "$ASSETS_DIR.tmp"
+  else
+    pm_message "assets.zip extraction needs unzip, python3 or busybox on this firmware."
+    sleep 5
+    exit 1
+  fi
+  if [ ! -f "$ASSETS_DIR.tmp/registries.json" ]; then
+    pm_message "assets.zip looks wrong: registries.json missing at its root."
+    sleep 5
+    exit 1
+  fi
+  rm -rf "$ASSETS_DIR"
+  mv "$ASSETS_DIR.tmp" "$ASSETS_DIR"
+fi
+
+mkdir -p "$GAMEDIR/saves" "$GAMEDIR/home"
+
+# Keyboard/mouse translation for inventory and menus (the gamepad itself
+# is read natively through evdev when the controllers feature is built in).
+if [ -n "${GPTOKEYB:-}" ] && [ -f "$GAMEDIR/horizon.gptk" ]; then
+  $GPTOKEYB "horizon.${DEVICE_ARCH}" -c "$GAMEDIR/horizon.gptk" &
+fi
+
+# Run from the game directory: saves, options.txt and the generated
+# player name land in $GAMEDIR; logs/crash reports go to --home.
+$ESUDO env CRUSTY_SHOW_CURSOR=1 $weston_dir/westonwrap.sh headless noop kiosk \
+  env LD_LIBRARY_PATH="$LD_LIBRARY_PATH" \
+      HORIZON_HOME="$GAMEDIR/home" \
+      WGPU_BACKEND="${WGPU_BACKEND:-vulkan}" \
+  ./horizon-client \
+    --resources "$ASSETS_DIR" \
+    --game-dir "$GAMEDIR" \
+    --home "$GAMEDIR/home" \
+    --width 640 --height 480 \
+    --render-distance "${HORIZON_RENDER_DISTANCE:-6}" \
+    --fullscreen
+
+# Clean up after ourselves
+[ -n "${GPTOKEYB:-}" ] && $ESUDO kill -9 $(pidof gptokeyb) 2>/dev/null
+$ESUDO $weston_dir/westonwrap.sh cleanup
+if [[ "$PM_CAN_MOUNT" != "N" ]]; then
+    $ESUDO umount "${weston_dir}"
+fi
+pm_finish
