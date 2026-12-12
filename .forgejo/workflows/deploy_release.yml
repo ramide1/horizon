@@ -1,0 +1,77 @@
+# Forgejo Actions release deployment for Horizon.
+#
+# Adapted from LCEPort's deploy_release.yml (itself adapted from the
+# OptiCraft example). The original pattern -- download build.yml artifacts
+# from another run and `gh release upload` -- does not survive Forgejo:
+#
+#   * Forgejo cannot access artifacts belonging to ANOTHER workflow run;
+#     download-artifact only works within the run that produced them.
+#   * `gh` talks to github.com, not this Forgejo instance.
+#   * Forgejo artifact upload/download actions are not used. In
+#     `.forgejo/workflows/build.yml` each job packages into dist/ itself;
+#     it optionally uploads to Google Drive with rclone and attaches its
+#     own package to the release; no artifact service in the middle.
+#
+# Instead this workflow dispatches build.yml AT THE RELEASE TAG through
+# the Forgejo API, passing release_id as a workflow_dispatch input. The
+# dispatched run checks out the tag, rebuilds the active jobs, and each
+# job attaches its package to the release with curl against:
+#   POST /repos/{owner}/{repo}/releases/{id}/assets?name=<file>
+# No cross-run artifact access; cost is one full rebuild.
+
+name: Deploy Release
+
+# Same group shape; cancel-in-progress false because the only action is
+# one API POST. Cancelling could swallow the dispatch and leave a
+# release empty. Cancelling this run would not stop the separate
+# dispatched build anyway.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  trigger-rebuild:
+    name: Rebuild ${{ forgejo.event.release.tag_name }} and attach packages
+    # No `uses:` steps, no checkout, no node. Only apt + curl API POST.
+    runs-on: ${{ vars.RUNNER_LINUX || 'ubuntu-22.04' }}
+    timeout-minutes: 10
+    container:
+      image: ubuntu:26.04
+    steps:
+      - name: Install curl and CA bundle
+        run: |
+          set -e
+          DEBIAN_FRONTEND=noninteractive apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl ca-certificates
+
+      - name: Dispatch build.yml at the release tag
+        env:
+          # forgejo.token == secrets.GITHUB_TOKEN; write access to this repo.
+          FORGEJO_TOKEN: ${{ forgejo.token }}
+          FORGEJO_API_URL: ${{ forgejo.api_url }}
+          REPOSITORY: ${{ forgejo.repository }}
+          RELEASE_ID: ${{ forgejo.event.release.id }}
+          TAG_NAME: ${{ forgejo.event.release.tag_name }}
+        run: |
+          set -eu
+          # POST .../actions/workflows/<file>/dispatches; ref accepts a tag.
+          # inputs.release_id feeds build.yml workflow_dispatch. Failure
+          # (bad token, missing workflow, unknown tag) fails this job.
+          # --fail-with-body prints API error; retry connrefused only retries
+          # when connection itself was refused; a second dispatch would land
+          # in the same concurrency group and cancel the first, so the
+          # release ends up with exactly one rebuild.
+          curl -sSf --fail-with-body \
+            --retry 2 --retry-connrefused --retry-delay 3 \
+            -X POST \
+            -H "Authorization: token $FORGEJO_TOKEN" \
+            -H "Content-Type: application/json" \
+            "$FORGEJO_API_URL/repos/$REPOSITORY/actions/workflows/build.yml/dispatches" \
+            -d "$(printf '{"ref":"%s","inputs":{"release_id":"%s"}}' \
+                  "$TAG_NAME" "$RELEASE_ID")"
+          echo "dispatched build.yml for tag $TAG_NAME (release $RELEASE_ID)"
+          echo "packages are attached by dispatched build.yml itself (see release-attach-step in build.yml)"

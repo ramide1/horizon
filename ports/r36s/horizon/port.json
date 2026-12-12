@@ -1,0 +1,35 @@
+{
+    "version": 4,
+    "name": "horizon.zip",
+    "items": [
+        "Horizon.sh",
+        "horizon"
+    ],
+    "items_opt": null,
+    "attr": {
+        "title": "Minecraft: Java Edition (Horizon)",
+        "porter": [
+            "Horizon"
+        ],
+        "desc": "Horizon is a from-scratch Rust reimplementation of Minecraft: Java Edition 26.4 (wgpu renderer), ported to aarch64 handhelds. Plays singleplayer worlds and joins multiplayer servers in offline mode, with the vanilla 26.4 wire format.\n\nControls (R36S): the gamepad is read natively (sticks/buttons) and a gptokeyb layer translates pad input to mouse/keyboard for menus and inventory (left stick move, right stick mouse look, A jump/interact layer, X inventory, B drop, Start pause - see horizon.gptk).\n\nNeeds assets.zip: generate it on your PC from your own Minecraft 26.4 jar and your launcher's asset store with ports/r36s/make-assets-zip.sh (from the Horizon repo), then copy assets.zip into the horizon port folder before first launch. The first launch extracts it (a few minutes). No game files are bundled in the port zip itself, for legal reasons.\n\nSaves, options and logs live inside the port folder (horizon/), so back up that folder to keep your worlds. Runs under the PortMaster weston_pkg runtime; frame rates on RK3326 depend on the firmware's Vulkan (Panfrost) support - see ports/r36s/README.md in the Horizon repo.",
+        "desc_md": null,
+        "inst": "Install through PortMaster: copy horizon port zip to your PortMaster ports folder (or use the PortMaster app). Before first launch, generate assets.zip on your PC (ports/r36s/make-assets-zip.sh in the Horizon repo, from your own 26.4 jar and launcher assets) and copy it into the horizon/ port folder next to horizon-client. An internet connection is only required to download the port itself and the weston_pkg runtime PortMaster fetches on first launch.",
+        "inst_md": null,
+        "genres": [
+            "other"
+        ],
+        "image": {},
+        "rtr": false,
+        "exp": false,
+        "runtime": [
+            "weston_pkg_0.2.squashfs"
+        ],
+        "store": [],
+        "availability": "paid",
+        "reqs": [
+            "analog_2"
+        ],
+        "arch": [],
+        "min_glibc": ""
+    }
+}

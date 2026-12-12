@@ -1,0 +1,4 @@
+# Generated from the player's own Mojang files by make-assets-zip.sh:
+# never commit (same rule as .local/ and game jars).
+assets.zip
+assets-work/

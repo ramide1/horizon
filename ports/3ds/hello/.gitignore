@@ -1,0 +1,5 @@
+# Probe build artifacts. Cargo.lock is not committed: the build
+# applies a path [patch] to a temporary ctru-rs vendor clone, which
+# makes the generated lock machine-specific.
+target/
+Cargo.lock

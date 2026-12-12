@@ -1,0 +1,22 @@
+[package]
+name = "horizon-3ds-hello"
+version = "0.1.0"
+edition = "2021"
+description = "Toolchain probe for the Horizon 3DS port (not the game)"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+ctru-rs = { git = "https://github.com/rust3ds/ctru-rs.git" }
+
+[package.metadata.cargo-3ds]
+romfs_dir = "romfs"
+
+
+[profile.release]
+strip = true
+
+# Standalone probe: do not inherit the Horizon workspace.
+[workspace]
+
+
+

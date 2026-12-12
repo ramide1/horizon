@@ -1,0 +1,109 @@
+# Horizon PortMaster port for R36S-class handhelds
+
+A native aarch64 build of the Horizon client (Minecraft: Java Edition
+26.4 in Rust) packaged as a [PortMaster](https://portmaster.games/) port
+for RK3326 handhelds (R36S and classmates) running ArkOS/JELOS/ROCKNIX.
+
+| File | What it is |
+|---|---|
+| `Horizon.sh` | PortMaster entry point (zip root). Mounts `weston_pkg`, extracts `assets.zip` on first run, runs the client under Weston. |
+| `horizon/port.json`, `gameinfo.xml`, `cover.png`, `horizon.gptk` | PortMaster manifest, frontend entry, cover art, gamepad→keys/mouse layer for menus. |
+| `make-assets-zip.sh` | Builds `assets.zip` on your PC from your own jar + launcher assets (see below). |
+| `package-portmaster.sh` | Stages binary + bundled libs + templates into the port zip. |
+
+CI: `.forgejo/workflows/build.yml` (job `build-portmaster-r36s`) cross-builds
+the client and packages this port; `deploy_release.yml` rebuilds at a release
+tag and attaches the zip. Verification there is structural (ELF arch, zip
+contents, script syntax). **On-device runtime is a manual check** — see
+“Limitations”.
+
+## Assets: `make-assets-zip.sh`
+
+No Mojang files ship in the port (and must never be committed). The game
+loads its data from a *prepared* folder (`--resources`): `registries.json`,
+`commands.json`, facts/worldgen tables and the `assets/` tree. The Horizon
+launcher produces that folder with `horizon-prepare` from your own files;
+this script does the same dance and zips the result:
+
+```sh
+ports/r36s/make-assets-zip.sh --output assets.zip
+```
+
+Defaults auto-detect a Modrinth App install (`~/.local/share/ModrinthApp/meta/…`:
+`versions/26.4/26.4.jar` + `assets/` store with `indexes/`+`objects/`).
+For the official launcher use `--minecraft-dir ~/.minecraft`. Useful flags:
+`--jar`, `--assets-dir`, `--version-json`, `--libraries-dir`, `--server-jar`
+(prepare needs the pinned server jar unless your layout lets the client jar
+stand in for it, e.g. Prism), `--java-home` (exporters need the pinned Java
+major from `research-lock.json`), `--no-sounds` (skip the ~380 MB sound copy
+for a smaller, silent zip; default includes sounds), `--keep-work`.
+
+The zip root is the prepared folder itself (`registries.json` at the top).
+On the device, `Horizon.sh` extracts it to `horizon/.horizon-client/26.4/`
+on first run and passes that folder with `--resources`. Replacing
+`assets.zip` later has no effect until `.horizon-client/` is deleted.
+
+## Build and package locally
+
+```sh
+# Cross-compile (needs gcc-aarch64-linux-gnu + arm64 dev libs, or use CI):
+CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
+PKG_CONFIG_ALLOW_CROSS=1 \
+  cargo build --release --locked --target aarch64-unknown-linux-gnu \
+    -p horizon-client --bin horizon-client
+
+# Package the PortMaster zip (sysroot = where the arm64 libs live):
+ports/r36s/package-portmaster.sh \
+  target/aarch64-unknown-linux-gnu/release/horizon-client \
+  dist/horizon-portmaster-r36s.zip \
+  /usr/aarch64-linux-gnu \
+  assets.zip   # optional 4th arg: bundle the asset payload
+```
+
+Rust: the workspace declares 1.95, but the current `Cargo.lock` needs
+**1.97** (wasmtime) — use a 1.97 toolchain like the Docker server build.
+Release linking is RAM-hungry; bound jobs (`CARGO_BUILD_JOBS`) on small hosts.
+
+## Install on the device
+
+1. Install the port zip through PortMaster (copy it to the ports folder or
+   use the PortMaster app). PortMaster fetches the `weston_pkg_0.2` runtime
+   on demand (needs internet once).
+2. Copy your `assets.zip` (from `make-assets-zip.sh`) into the port's
+   `horizon/` folder, next to `horizon-client`, unless it was bundled.
+3. Launch “Minecraft: Java Edition (Horizon)” from the ports list. First
+   launch extracts the assets (minutes on RK3326) — wait for it.
+
+Saves, `options.txt`, logs and crash reports live in the port folder
+itself (`horizon/saves`, `horizon/home`): back that folder up to keep worlds.
+
+## Controls and configuration
+
+Native gamepad input (evdev) plus `horizon.gptk` for mouse/keyboard in
+menus and inventory: left stick WASD, right stick mouse look, A jump,
+B drop, X/Y inventory, L2/R2 place/break, L1/R1 hotbar wheel, L3 sprint,
+R3 sneak, Start pause, Select (hold) hotkey layer.
+
+Optional `horizon.env` next to `Horizon.sh` (sourced before launch):
+
+```sh
+HORIZON_RENDER_DISTANCE=4   # default 6; lower on 1 GB devices
+WGPU_BACKEND=vulkan         # the client is built Vulkan-only; see below
+```
+
+## Limitations (read before reporting “doesn't start”)
+
+- **Verified only structurally** (CI: aarch64 ELF, zip contents, script
+  syntax). First on-device boot is still untested: check
+  `horizon/Launcherlog.txt` and `horizon/home/` logs first.
+- **Graphics**: the client builds wgpu with the Vulkan backend only (no
+  GL/GLES fallback compiled in). On ArkOS/RK3326 that needs a working
+  Panfrost Vulkan stack; if Weston lives but the game dies creating a
+  surface/adapter, that's the first suspect. A GLES-enabled build would
+  be a separate patch to the `wgpu` feature set.
+- **RAM**: RK3326 handhelds have ~1 GB. The launcher defaults to render
+  distance 6 and 640×480; drop `HORIZON_RENDER_DISTANCE` further if the
+  kernel OOM-kills the process in big worlds.
+- **Controllers**: menus need the `gptokeyb` layer; if your firmware's
+  PortMaster lacks it, mouse look in inventory won't translate (in-world
+  pad input is native and unaffected).

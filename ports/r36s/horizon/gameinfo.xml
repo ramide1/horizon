@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<gameList>
+  <game>
+    <path>./Horizon.sh</path>
+    <name>Minecraft: Java Edition (Horizon)</name>
+    <desc>Horizon is a from-scratch Rust reimplementation of Minecraft: Java Edition 26.4 for Linux handhelds: singleplayer worlds and offline-mode multiplayer with the vanilla 26.4 wire format, on aarch64. Requires assets.zip generated from your own game files (see ports/r36s/README.md).</desc>
+    <releasedate>20260101T000000</releasedate>
+    <developer>Mojang Studios / Horizon</developer>
+    <publisher>Mojang Studios</publisher>
+    <genre>Sandbox</genre>
+    <image>./horizon/cover.png</image>
+  </game>
+</gameList>
