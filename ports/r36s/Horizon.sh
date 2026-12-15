@@ -180,6 +180,17 @@ fi
 
 mkdir -p "$GAMEDIR/saves" "$GAMEDIR/home"
 
+# VSync off for this port: with vsync on the surface runs Fifo, and under
+# the headless compositor/Xwayland-sw present path that stalls after the
+# first frames (title panorama freezes on the first presented frame,
+# Launcherlog). With vsync off the renderer picks Immediate/Mailbox when
+# the EGL offers it. Seeded when options.txt is absent, forced when present.
+if [ -f "$GAMEDIR/options.txt" ]; then
+  sed -i 's/^enableVsync:true/enableVsync:false/' "$GAMEDIR/options.txt" 2>/dev/null || true
+else
+  printf 'enableVsync:false\n' > "$GAMEDIR/options.txt"
+fi
+
 # Keyboard/mouse translation for inventory and menus (the gamepad itself
 # is read natively through evdev when the controllers feature is built in).
 if [ -n "${GPTOKEYB:-}" ] && [ -f "$GAMEDIR/horizon.gptk" ]; then
