@@ -5,13 +5,14 @@
 #
 # Native aarch64 build: no emulator or VM runtime. The weston_pkg runtime
 # provides the headless compositor the client window renders into.
-# Asset payload: assets.squashfs (preferred) or assets.zip, built by
-# ports/r36s/create-assets-zip.sh from the player's own jar + launcher
-# asset store. The squashfs image is loop-mounted read-only at
-# .horizon-client/26.4/ (single file, no extraction copy on the SD);
-# the zip is extracted there on first run instead. Either way the
-# folder is handed to the game with --resources. Saves/config/home
-# also live in the port folder: back it up to keep your worlds.
+# Asset payload: assets.zip is read directly by the engine
+# (--resources <zip>: entries stream from the archive, only the
+# registry tables are extracted to the cache on first run). Failing
+# that, assets.squashfs is loop-mounted read-only at
+# .horizon-client/26.4/; failing that, assets.zip is extracted there
+# (set HORIZON_ASSETS_EXTRACT=1 to force the extraction path). Saves,
+# config and home also live in the port folder: back it up to keep
+# your worlds. Build payloads with ports/r36s/create-assets-zip.sh.
 #
 # Optional tweaks: create horizon.env next to this script (or override
 # the environment) for HORIZON_RENDER_DISTANCE (default 6) and
@@ -72,12 +73,17 @@ $ESUDO mount "$controlfolder/libs/${weston_runtime}.squashfs" "${weston_dir}"
 # precedence over any system copies (ArkOS ships few of them).
 export LD_LIBRARY_PATH="$GAMEDIR/libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
-# Asset payload: mount assets.squashfs read-only if present (no
-# extraction, saves ~250 MB and the first-run wait); otherwise extract
-# assets.zip to .horizon-client/26.4/ on first run.
+# Asset payload, in preference order: assets.zip read directly by the
+# engine, then assets.squashfs mounted read-only, then assets.zip
+# extracted to .horizon-client/26.4/ (HORIZON_ASSETS_EXTRACT=1 forces
+# the extraction path). Only the first two avoid the extraction copy.
 ASSETS_DIR="$GAMEDIR/.horizon-client/26.4"
+RESOURCES_PATH="$ASSETS_DIR"
 SQUASHFS_MOUNTED=0
-if [ ! -f "$ASSETS_DIR/registries.json" ] && [ -f "$GAMEDIR/assets.squashfs" ]; then
+if [ -f "$GAMEDIR/assets.zip" ] && [ "${HORIZON_ASSETS_EXTRACT:-0}" != "1" ]; then
+  RESOURCES_PATH="$GAMEDIR/assets.zip"
+  echo "Reading assets directly from assets.zip (no extraction)"
+elif [ ! -f "$ASSETS_DIR/registries.json" ] && [ -f "$GAMEDIR/assets.squashfs" ]; then
   mkdir -p "$ASSETS_DIR"
   if $ESUDO mount -t squashfs -o loop,ro "$GAMEDIR/assets.squashfs" "$ASSETS_DIR" 2>/dev/null && [ -f "$ASSETS_DIR/registries.json" ]; then
     SQUASHFS_MOUNTED=1
@@ -88,9 +94,9 @@ if [ ! -f "$ASSETS_DIR/registries.json" ] && [ -f "$GAMEDIR/assets.squashfs" ]; 
     echo "assets.squashfs mount failed; falling back to assets.zip extraction"
   fi
 fi
-if [ ! -f "$ASSETS_DIR/registries.json" ] && [ "$SQUASHFS_MOUNTED" != "1" ]; then
+if [ "$RESOURCES_PATH" = "$ASSETS_DIR" ] && [ ! -f "$ASSETS_DIR/registries.json" ] && [ "$SQUASHFS_MOUNTED" != "1" ]; then
   if [ ! -f "$GAMEDIR/assets.zip" ]; then
-    pm_message "assets.squashfs/assets.zip is missing. Generate it on your PC with ports/r36s/create-assets-zip.sh and copy it into the horizon port folder."
+    pm_message "assets.zip/assets.squashfs is missing. Generate it on your PC with ports/r36s/create-assets-zip.sh and copy it into the horizon port folder."
     sleep 5
     exit 1
   fi
@@ -144,7 +150,7 @@ $ESUDO env CRUSTY_SHOW_CURSOR=1 WRAPPED_LIBRARY_PATH="$GAMEDIR/libs" $weston_dir
       HORIZON_HOME="$GAMEDIR/home" \
       WGPU_BACKEND="${WGPU_BACKEND:-vulkan}" \
   ./horizon-client \
-    --resources "$ASSETS_DIR" \
+    --resources "$RESOURCES_PATH" \
     --game-dir "$GAMEDIR" \
     --home "$GAMEDIR/home" \
     --width 640 --height 480 \

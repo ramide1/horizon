@@ -51,15 +51,25 @@ On the device, `Horizon.sh` extracts it to `horizon/.horizon-client/26.4/`
 on first run and passes that folder with `--resources`. Replacing
 `assets.zip` later has no effect until `.horizon-client/` is deleted.
 
-Prefer no extraction? Both generators accept `--squashfs` to write an
-`assets.squashfs` image instead (370 MB from the same inputs that make a
-401 MB zip expanding to 644 MB). The launcher loop-mounts it read-only at
-`.horizon-client/26.4/` and hands that mount to `--resources` — the game
-reads files straight out of the compressed image, so the SD only carries
-the single file. If the mount fails (kernel without squashfs/loop
-support), it falls back to extracting `assets.zip` when present. The
-engine itself only reads folders (`std::fs` everywhere), so the mount is
-what makes single-file loading work.
+Neither payload needs extraction on the SD any more:
+
+- **`assets.zip` read directly by the engine** (the launcher's first
+  choice when the file is present): `--resources assets.zip` streams
+  entries from the archive through the same `ResourceSource` the asset
+  packs use. The one exception is the prepared *tables* (everything
+  outside `assets/`, ~146 MB), which a few legacy readers open by path
+  (`Builtin::find`, content identity, the LAN sync loader); those are
+  extracted once into `.horizon-cache/resourcepacks/zip-prepared-<hash>/`
+  (reused while the zip's size+mtime stamp matches). The 468 MB asset
+  tree (sounds/textures) is never extracted.
+- **`assets.squashfs`** (both generators accept `--squashfs`; 370 MB
+  from the same inputs): the launcher loop-mounts it read-only and
+  hands the mount to `--resources` — zero extraction, not even tables.
+  If the mount fails (kernel without squashfs/loop support), it falls
+  back to `assets.zip` when present.
+
+Set `HORIZON_ASSETS_EXTRACT=1` in `horizon.env` to force the old
+full-extraction path to `.horizon-client/26.4/`.
 
 ## Build and package locally
 
@@ -133,5 +143,7 @@ minecraftjava reference port. Without it, the game opens its title screen.
   pad input is native and unaffected).
 - **Squashfs payload**: mounting `assets.squashfs` needs kernel squashfs +
   loop support (present on ArkOS/JELOS/ROCKNIX kernels we know of). If the
-  mount fails the launcher falls back to extracting `assets.zip` when one
-  is present in the port folder.
+  mount fails the launcher falls back to `assets.zip` when one is present
+  in the port folder. With `assets.zip` the engine extracts only the
+  tables (~146 MB) to its cache on first run; the asset tree stays in
+  the archive.
