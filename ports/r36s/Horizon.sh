@@ -204,6 +204,39 @@ if [ -s "$GAMEDIR/server.txt" ]; then
   SERVER_ARGS=(--server "$(tr -d '\r\n' < "$GAMEDIR/server.txt")")
 fi
 
+# Optional offline player name: first line of player.txt in the port folder
+# (3-16 chars, letters/digits/underscore), passed as --name. Without it the
+# game keeps the name in horizon-player.txt next to options.txt (generated
+# on first run; edit "name:..." there to change it instead).
+NAME_ARGS=()
+if [ -s "$GAMEDIR/player.txt" ]; then
+  PLAYER_NAME="$(head -n 1 "$GAMEDIR/player.txt" | tr -d '\r\n')"
+  case "$PLAYER_NAME" in
+    *[!A-Za-z0-9_]*|"")
+      echo "WARNING: player.txt has no valid name (3-16 letters/digits/underscore), ignoring it"
+      ;;
+    *)
+      if [ "${#PLAYER_NAME}" -ge 3 ] && [ "${#PLAYER_NAME}" -le 16 ]; then
+        NAME_ARGS=(--name "$PLAYER_NAME")
+        echo "Player name: $PLAYER_NAME (from player.txt)"
+      else
+        echo "WARNING: player.txt name must be 3-16 chars, ignoring it"
+      fi
+      ;;
+  esac
+fi
+
+# Optional Microsoft sign-in without a launcher on the device: copy a fresh
+# session file minted on a PC (horizon-launcher account session <name>
+# prints its path) to session.json in the port folder and launch promptly.
+# The game reads it once and deletes it, and refuses stale files, so mint
+# it right before copying. Takes precedence over --name/player.txt.
+SESSION_ARGS=()
+if [ -f "$GAMEDIR/session.json" ]; then
+  SESSION_ARGS=(--session-file "$GAMEDIR/session.json")
+  echo "Using Microsoft session from session.json (the game deletes it after reading)"
+fi
+
 # Run from the game directory: saves, options.txt and the generated
 # player name land in $GAMEDIR; logs/crash reports go to --home.
 # crusty_x11egl: our client creates its GL context through EGL (wgpu GL),
@@ -229,7 +262,7 @@ $ESUDO env CRUSTY_SHOW_CURSOR=1 WRAPPED_LIBRARY_PATH="$GAMEDIR/libs" $weston_dir
     --home "$GAMEDIR/home" \
     --width 640 --height 480 \
     --render-distance "${HORIZON_RENDER_DISTANCE:-6}" \
-    "${SERVER_ARGS[@]}" \
+    "${SERVER_ARGS[@]}" "${NAME_ARGS[@]}" "${SESSION_ARGS[@]}" \
     --fullscreen
 
 # Clean up after ourselves

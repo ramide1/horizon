@@ -133,6 +133,33 @@ To quick-join a multiplayer server on launch, put its address (`host` or
 `host:port`, one line) in `horizon/server.txt` — same convention as the
 minecraftjava reference port. Without it, the game opens its title screen.
 
+### Player name and Microsoft sign-in
+
+There is no launcher on the device, so accounts work like this:
+
+- **Offline name (default):** on first run the game generates a name
+  (`Player#####`) and keeps it in `horizon/horizon-player.txt`
+  (`name:...`, next to `options.txt`) — edit that line to choose your
+  name, or put the name alone (one line, 3–16 letters/digits/underscore)
+  in `horizon/player.txt` and the launcher passes it as `--name`.
+  `player.txt` wins over `horizon-player.txt`. Offline names work for
+  single-player, LAN and `online_mode=false` servers.
+- **Microsoft account:** sign in on a PC with the Horizon launcher
+  (`horizon-launcher account sign-in`, device-code flow in the browser),
+  then mint a fresh one-shot session file:
+
+  ```sh
+  horizon-launcher account session <your-player-name>   # prints the path
+  ```
+
+  Copy that file to `horizon/session.json` in the port folder and launch
+  promptly: the game reads it once, deletes it, and refuses stale files
+  (mint right before copying). The launcher passes it as `--session-file`,
+  which gives the real account name/UUID for online-mode servers.
+  Sessions expire (the launcher on the PC renews them), so expect to
+  re-mint and re-copy periodically. A native on-device sign-in (device
+  code from the port itself) does not exist yet.
+
 ## Limitations (read before reporting “doesn't start”)
 
 - **Verified only structurally** (CI: aarch64 ELF, zip contents, script
