@@ -191,6 +191,22 @@ else
   printf 'enableVsync:false\n' > "$GAMEDIR/options.txt"
 fi
 
+# Present mode Mailbox (with the vsync off above): Immediate segfaults on
+# device at the title renderer rebuild (EGL BAD_CONTEXT after the surface
+# release/recreate, exit 139 in the Launcherlog) while Fifo stalls
+# presents headless. Mailbox is the remaining non-blocking mode; forced
+# in horizon-graphics.txt (beside options.txt) like the vsync above.
+GRAPHICS_FILE="$GAMEDIR/horizon-graphics.txt"
+if [ -f "$GRAPHICS_FILE" ]; then
+  if grep -q '^presentMode=' "$GRAPHICS_FILE"; then
+    sed -i 's/^presentMode=.*/presentMode=mailbox/' "$GRAPHICS_FILE"
+  else
+    printf 'presentMode=mailbox\n' >> "$GRAPHICS_FILE"
+  fi
+else
+  printf 'presentMode=mailbox\n' > "$GRAPHICS_FILE"
+fi
+
 # Keyboard/mouse translation for inventory and menus (the gamepad itself
 # is read natively through evdev when the controllers feature is built in).
 if [ -n "${GPTOKEYB:-}" ] && [ -f "$GAMEDIR/horizon.gptk" ]; then
