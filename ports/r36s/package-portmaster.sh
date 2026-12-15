@@ -144,6 +144,24 @@ test "$lib_count" -ge 1 || {
   exit 1
 }
 
+# Glibc ceiling: device firmwares ship glibc 2.41 (dArkOS CFW_GLIBC=241)
+# and the loader/libc/libm family is NOT bundled, so a binary (or bundled
+# lib) requiring a newer GLIBC_ version string dies instantly at startup
+# (Ubuntu 26.04 builds need GLIBC_2.43; seen in the R36S Launcherlog).
+# Build on an older-glibc image (CI uses ubuntu:24.04 == glibc 2.39).
+READELF_BIN="${READELF:-$(command -v aarch64-linux-gnu-readelf || command -v readelf || true)}"
+if [ -n "$READELF_BIN" ]; then
+  max_glibc="$({ "$READELF_BIN" --version-info "$STAGE/horizon/horizon-client" 2>/dev/null; "$READELF_BIN" --version-info "$STAGE"/horizon/libs/* 2>/dev/null; } | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu | tail -1 || true)"
+  if [ -n "$max_glibc" ]; then
+    ver="${max_glibc#GLIBC_}"
+    if [ "$(printf '2.41\n%s\n' "$ver" | sort -V | tail -1)" != "2.41" ]; then
+      echo "::error::payload requires $max_glibc, newer than device glibc 2.41; rebuild on an older-glibc image (e.g. ubuntu:24.04)" >&2
+      exit 1
+    fi
+    echo "max GLIBC required: $max_glibc (<= 2.41 OK)"
+  fi
+fi
+
 mkdir -p "$(dirname "$OUT_ZIP")"
 OUT_ABS="$(cd "$(dirname "$OUT_ZIP")" && pwd)/$(basename "$OUT_ZIP")"
 if command -v zip >/dev/null 2>&1; then
