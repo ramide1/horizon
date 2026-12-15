@@ -195,8 +195,11 @@ fi
 
 # Run from the game directory: saves, options.txt and the generated
 # player name land in $GAMEDIR; logs/crash reports go to --home.
-# crusty_glx_gl4es (same pattern as the minecraftjava and LCEPort ports):
-# provides the X11 stub + GLX interception westonwrap sets up for the app.
+# crusty_x11egl: our client creates its GL context through EGL (wgpu GL),
+# not GLX like the LWJGL/SDL ports that use crusty_glx_gl4es; the x11egl
+# frontend hooks EGL platform display/window-surface creation for X11.
+# With crusty_glx_gl4es the GL surface creation failed on device
+# ("Failed to create surface for any enabled backend", Launcherlog).
 # WAYLAND_DISPLAY is cleared for the app so winit takes the X11 path
 # (our build links x11rb, no libwayland). Graphics is pinned to OpenGL:
 # RK3326/Mali-G31 firmwares ship no Vulkan ICD, and probing Vulkan aborts
@@ -205,7 +208,7 @@ fi
 # WRAPPED_LIBRARY_PATH is the
 # westonwrap channel for our bundled libs (plain LD_LIBRARY_PATH in the
 # outer env would be replaced by crusty's own paths).
-$ESUDO env CRUSTY_SHOW_CURSOR=1 WRAPPED_LIBRARY_PATH="$GAMEDIR/libs" $weston_dir/westonwrap.sh headless noop kiosk crusty_glx_gl4es \
+$ESUDO env CRUSTY_SHOW_CURSOR=1 WRAPPED_LIBRARY_PATH="$GAMEDIR/libs" $weston_dir/westonwrap.sh headless noop kiosk crusty_x11egl \
   env WAYLAND_DISPLAY= HORIZON_GRAPHICS_API=opengl WGPU_BACKEND=gl \
       HORIZON_HOME="$GAMEDIR/home" \
       ${WGPU_BACKEND:+WGPU_BACKEND="$WGPU_BACKEND"} \
