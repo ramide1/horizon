@@ -122,9 +122,12 @@ if [ ! -f "${weston_dir}/westonwrap.sh" ]; then
   exit 1
 fi
 
-# Bundled aarch64 shared libraries staged by package-portmaster.sh take
-# precedence over any system copies (ArkOS ships few of them).
-export LD_LIBRARY_PATH="$GAMEDIR/libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+# Bundled aarch64 shared libraries (package-portmaster.sh) reach the app
+# through WRAPPED_LIBRARY_PATH at the westonwrap invocation below. A plain
+# LD_LIBRARY_PATH on the wrapped command would clobber westonwrap's own
+# $gllib_path prefix (the gl4es libGL in gl4es_glxpass/); libcrusty then
+# resolves its libGL.so.1 against the system Mesa and dies on the missing
+# gl4es_GetProcAddress symbol (seen in the R36S Launcherlog).
 
 # Asset payload, in preference order: assets.zip read directly by the
 # engine, then assets.squashfs mounted read-only, then assets.zip
@@ -199,7 +202,7 @@ fi
 # westonwrap channel for our bundled libs (plain LD_LIBRARY_PATH in the
 # outer env would be replaced by crusty's own paths).
 $ESUDO env CRUSTY_SHOW_CURSOR=1 WRAPPED_LIBRARY_PATH="$GAMEDIR/libs" $weston_dir/westonwrap.sh headless noop kiosk crusty_glx_gl4es \
-  env LD_LIBRARY_PATH="$LD_LIBRARY_PATH" WAYLAND_DISPLAY= \
+  env WAYLAND_DISPLAY= \
       HORIZON_HOME="$GAMEDIR/home" \
       ${WGPU_BACKEND:+WGPU_BACKEND="$WGPU_BACKEND"} \
   ./horizon-client \
