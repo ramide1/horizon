@@ -106,6 +106,31 @@ jobs:
         shell: sh
         run: |
           set -e
+          # Noble (24.04) serves arm64 indexes only from ports.ubuntu.com;
+          # the default archive.ubuntu.com sources 404 for binary-arm64.
+          # Pin each arch to its own mirror before adding arm64.
+          cat > /etc/apt/sources.list.d/ubuntu.sources <<'EOF'
+          Types: deb
+          URIs: http://archive.ubuntu.com/ubuntu/
+          Suites: noble noble-updates noble-backports
+          Components: main universe restricted multiverse
+          Architectures: amd64
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+          Types: deb
+          URIs: http://security.ubuntu.com/ubuntu/
+          Suites: noble-security
+          Components: main universe restricted multiverse
+          Architectures: amd64
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+          Types: deb
+          URIs: http://ports.ubuntu.com/ubuntu-ports/
+          Suites: noble noble-updates noble-backports noble-security
+          Components: main universe restricted multiverse
+          Architectures: arm64
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+          EOF
           # Retry apt-get update: a mid-sync Ubuntu mirror served an arm64
           # Packages.gz with a mismatched size and killed run 22977's R36S
           # job (exit 100) before any build step ran.
