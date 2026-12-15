@@ -32,9 +32,17 @@
 #   --minecraft-dir PATH official launcher game directory
 #   --java-home PATH     Java home for the preparer's exporters
 #   --prepare-bin PATH   horizon-prepare binary (default: build it)
-#   --output PATH        assets.zip output (default: ./assets.zip)
+#   --output PATH        output path (default: ./assets.zip, or
+#                        ./assets.squashfs with --squashfs)
 #   --work-dir PATH      staging parent (default: mktemp -d)
-#   --no-sounds          smaller zip without sounds (no --complete)
+#   --no-sounds          smaller payload without sounds (no --complete)
+#   --squashfs           write a squashfs image instead of a zip: the
+#                        launcher mounts it read-only on device, so the
+#                        payload is never extracted (saves ~250 MB and
+#                        the first-run extraction time). Needs
+#                        mksquashfs (squashfs-tools); compressor is
+#                        ${SQUASHFS_COMP:-xz} (zstd is faster to read
+#                        where the device kernel supports it).
 #   --keep-work          keep the staging folder (debugging)
 set -euo pipefail
 
@@ -44,7 +52,7 @@ MODRINTH="${HOME:-}/.local/share/ModrinthApp/meta"
 
 CLIENT_JAR="" SERVER_JAR="" ASSETS_DIR="" VERSION_JSON=""
 LIBRARIES_DIR="" MINECRAFT_DIR="" JAVA_HOME_ARG="" PREPARE_BIN=""
-OUTPUT="./assets.zip" WORK_DIR="" SOUNDS=1 KEEP_WORK=0
+OUTPUT="./assets.zip" WORK_DIR="" SOUNDS=1 KEEP_WORK=0 SQUASHFS=0
 
 if [ -f "$MODRINTH/versions/26.4/26.4.jar" ]; then
   CLIENT_JAR="$MODRINTH/versions/26.4/26.4.jar"
@@ -66,6 +74,7 @@ while [ $# -gt 0 ]; do
     --output) OUTPUT="${2:?'--output needs a path'}"; shift 2 ;;
     --work-dir) WORK_DIR="${2:?'--work-dir needs a path'}"; shift 2 ;;
     --no-sounds) SOUNDS=0; shift ;;
+    --squashfs) SQUASHFS=1; shift ;;
     --keep-work) KEEP_WORK=1; shift ;;
     -h|--help) sed -n '2,45p' "$0"; exit 0 ;;
     *) echo "::error::unknown argument: $1 (try --help)" >&2; exit 2 ;;
@@ -154,7 +163,19 @@ fi
 
 mkdir -p "$(dirname "$OUTPUT")"
 OUTPUT_ABS="$(cd "$(dirname "$OUTPUT")" && pwd)/$(basename "$OUTPUT")"
+if [ "$SQUASHFS" -eq 1 ]; then
+  command -v mksquashfs >/dev/null 2>&1 || err "mksquashfs not found: install squashfs-tools (pacman -S squashfs-tools / apt install squashfs-tools) or drop --squashfs"
+  if [ "$OUTPUT" = "./assets.zip" ]; then
+    OUTPUT="./assets.squashfs"
+    OUTPUT_ABS="$(cd "$(dirname "$OUTPUT")" && pwd)/$(basename "$OUTPUT")"
+  fi
+fi
+
 echo "Writing $OUTPUT_ABS ..."
+if [ "$SQUASHFS" -eq 1 ]; then
+  mksquashfs "$STAGING" "$OUTPUT_ABS" -comp "${SQUASHFS_COMP:-xz}" -b 1048576 -noappend
+  echo "assets.squashfs written from $STAGING"
+else
 python3 - "$STAGING" "$OUTPUT_ABS" <<'PY'
 import os, sys, zipfile
 src, out = sys.argv[1], sys.argv[2]
@@ -166,6 +187,7 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
             z.write(full, os.path.relpath(full, src))
 print("assets.zip entries written from", src)
 PY
+fi
 
 ls -lh "$OUTPUT_ABS"
 if command -v sha256sum >/dev/null 2>&1; then sha256sum "$OUTPUT_ABS"; fi

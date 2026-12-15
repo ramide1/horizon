@@ -5,11 +5,13 @@
 #
 # Native aarch64 build: no emulator or VM runtime. The weston_pkg runtime
 # provides the headless compositor the client window renders into.
-# Asset payload: assets.zip (built by ports/r36s/make-assets-zip.sh from
-# the player's own jar + launcher asset store) is extracted on first run
-# to .horizon-client/26.4/ inside the port folder, then handed to the
-# game with --resources. Saves/config/home also live in the port folder:
-# back it up to keep your worlds.
+# Asset payload: assets.squashfs (preferred) or assets.zip, built by
+# ports/r36s/create-assets-zip.sh from the player's own jar + launcher
+# asset store. The squashfs image is loop-mounted read-only at
+# .horizon-client/26.4/ (single file, no extraction copy on the SD);
+# the zip is extracted there on first run instead. Either way the
+# folder is handed to the game with --resources. Saves/config/home
+# also live in the port folder: back it up to keep your worlds.
 #
 # Optional tweaks: create horizon.env next to this script (or override
 # the environment) for HORIZON_RENDER_DISTANCE (default 6) and
@@ -70,11 +72,25 @@ $ESUDO mount "$controlfolder/libs/${weston_runtime}.squashfs" "${weston_dir}"
 # precedence over any system copies (ArkOS ships few of them).
 export LD_LIBRARY_PATH="$GAMEDIR/libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
-# First run: extract the asset payload the game loads via --resources.
+# Asset payload: mount assets.squashfs read-only if present (no
+# extraction, saves ~250 MB and the first-run wait); otherwise extract
+# assets.zip to .horizon-client/26.4/ on first run.
 ASSETS_DIR="$GAMEDIR/.horizon-client/26.4"
-if [ ! -f "$ASSETS_DIR/registries.json" ]; then
+SQUASHFS_MOUNTED=0
+if [ ! -f "$ASSETS_DIR/registries.json" ] && [ -f "$GAMEDIR/assets.squashfs" ]; then
+  mkdir -p "$ASSETS_DIR"
+  if $ESUDO mount -t squashfs -o loop,ro "$GAMEDIR/assets.squashfs" "$ASSETS_DIR" 2>/dev/null && [ -f "$ASSETS_DIR/registries.json" ]; then
+    SQUASHFS_MOUNTED=1
+    echo "Mounted assets.squashfs on $ASSETS_DIR (no extraction)"
+  else
+    $ESUDO umount "$ASSETS_DIR" 2>/dev/null
+    rmdir "$ASSETS_DIR" 2>/dev/null || true
+    echo "assets.squashfs mount failed; falling back to assets.zip extraction"
+  fi
+fi
+if [ ! -f "$ASSETS_DIR/registries.json" ] && [ "$SQUASHFS_MOUNTED" != "1" ]; then
   if [ ! -f "$GAMEDIR/assets.zip" ]; then
-    pm_message "assets.zip is missing. Generate it on your PC with ports/r36s/make-assets-zip.sh and copy it into the horizon port folder."
+    pm_message "assets.squashfs/assets.zip is missing. Generate it on your PC with ports/r36s/create-assets-zip.sh and copy it into the horizon port folder."
     sleep 5
     exit 1
   fi
@@ -138,6 +154,9 @@ $ESUDO env CRUSTY_SHOW_CURSOR=1 WRAPPED_LIBRARY_PATH="$GAMEDIR/libs" $weston_dir
 
 # Clean up after ourselves
 [ -n "${GPTOKEYB:-}" ] && $ESUDO kill -9 $(pidof gptokeyb) 2>/dev/null
+if [ "$SQUASHFS_MOUNTED" = "1" ]; then
+  $ESUDO umount "$ASSETS_DIR" 2>/dev/null
+fi
 $ESUDO $weston_dir/westonwrap.sh cleanup
 if [[ "$PM_CAN_MOUNT" != "N" ]]; then
     $ESUDO umount "${weston_dir}"
