@@ -102,12 +102,23 @@ jobs:
         shell: sh
         run: |
           set -e
-          DEBIAN_FRONTEND=noninteractive apt-get update
+          # Retry apt-get update: a mid-sync Ubuntu mirror served an arm64
+          # Packages.gz with a mismatched size and killed run 22977's R36S
+          # job (exit 100) before any build step ran.
+          apt_update() {
+            n=0
+            until apt-get update; do
+              n=$((n+1)); [ "$n" -ge 3 ] && return 1
+              echo "::warning::apt-get update failed (attempt $n), retrying in 20s"
+              sleep 20
+            done
+          }
+          DEBIAN_FRONTEND=noninteractive apt_update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             bash python3 build-essential gcc-aarch64-linux-gnu g++-aarch64-linux-gnu binutils-aarch64-linux-gnu \
             git nodejs ca-certificates curl pkg-config file zip unzip rclone rsync
           dpkg --add-architecture arm64
-          DEBIAN_FRONTEND=noninteractive apt-get update
+          DEBIAN_FRONTEND=noninteractive apt_update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             libwayland-dev:arm64 libxkbcommon-dev:arm64 \
             libx11-dev:arm64 libxext-dev:arm64 libxrandr-dev:arm64 \
