@@ -13,7 +13,8 @@
 #
 # Optional tweaks: create horizon.env next to this script (or override
 # the environment) for HORIZON_RENDER_DISTANCE (default 6) and
-# WGPU_BACKEND (default vulkan).
+# WGPU_BACKEND (default vulkan). Create server.txt in the port folder
+# with a server address (host or host:port) to quick-join it on launch.
 
 XDG_DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
 
@@ -40,10 +41,18 @@ cd "$GAMEDIR" || exit 1
 # Optional user overrides (render distance, wgpu backend, ...).
 [ -f "$GAMEDIR/horizon.env" ] && source "$GAMEDIR/horizon.env"
 
+if [ "$CFW_NAME" = "ROCKNIX" ] && command -v swaymsg >/dev/null 2>&1; then
+  swaymsg seat seat0 hide_cursor 0 2>/dev/null || true
+fi
+
 # Mount the Weston runtime (headless compositor for the game window).
 weston_dir=/tmp/weston
 $ESUDO mkdir -p "${weston_dir}"
 weston_runtime="weston_pkg_0.2"
+# Some firmwares download runtimes with an arch suffix; normalize the name.
+if [ -f "$controlfolder/libs/${weston_runtime}.aarch64.squashfs" ]; then
+  mv "$controlfolder/libs/${weston_runtime}.aarch64.squashfs" "$controlfolder/libs/${weston_runtime}.squashfs"
+fi
 if [ ! -f "$controlfolder/libs/${weston_runtime}.squashfs" ]; then
   if [ ! -f "$controlfolder/harbourmaster" ]; then
     pm_message "This port requires the latest PortMaster to run, please go to https://portmaster.games/ for more info."
@@ -99,6 +108,13 @@ if [ -n "${GPTOKEYB:-}" ] && [ -f "$GAMEDIR/horizon.gptk" ]; then
   $GPTOKEYB "horizon.${DEVICE_ARCH}" -c "$GAMEDIR/horizon.gptk" &
 fi
 
+# Optional quick-join: server.txt in the port folder, like the
+# minecraftjava reference port (host or host:port, one line).
+SERVER_ARGS=()
+if [ -s "$GAMEDIR/server.txt" ]; then
+  SERVER_ARGS=(--server "$(tr -d '\r\n' < "$GAMEDIR/server.txt")")
+fi
+
 # Run from the game directory: saves, options.txt and the generated
 # player name land in $GAMEDIR; logs/crash reports go to --home.
 $ESUDO env CRUSTY_SHOW_CURSOR=1 $weston_dir/westonwrap.sh headless noop kiosk \
@@ -111,6 +127,7 @@ $ESUDO env CRUSTY_SHOW_CURSOR=1 $weston_dir/westonwrap.sh headless noop kiosk \
     --home "$GAMEDIR/home" \
     --width 640 --height 480 \
     --render-distance "${HORIZON_RENDER_DISTANCE:-6}" \
+    "${SERVER_ARGS[@]}" \
     --fullscreen
 
 # Clean up after ourselves
