@@ -274,15 +274,14 @@ jobs:
   # ── Nintendo 3DS hello probe (experimental) ───────────────────────────
   # Toolchain probe only (ports/3ds/hello): builds the cargo-3ds template
   # app for armv6k-nintendo-3ds inside the official devkitARM image.
-  # Pinned to cargo-3ds's supported era: nightly-2025-07-25 + ctru-rs
-  # rev 2b2e0edd (last before that toolchain) via a path [patch] applied
-  # at build time (unpinned git deps otherwise resolve a second
-  # ctru-sys from HEAD and collide on links="ctru"; ctru-rs HEAD needs a
-  # newer nightly than cargo-3ds supports). All crates compile; the
-  # final link currently fails locally with `ld: final link failed:
-  # invalid operation` across nightly/image combinations tried
-  # (2025-07-25 and latest nightlies, devkitarm latest and 20250728),
-  # so this job is continue-on-error until a green run proves the combo.
+  # Verified locally 2026-12-15 (Arch, devkitARM r68 + libctru 2.7.1):
+  # latest nightly + ctru-rs HEAD + strip=false in hello/Cargo.toml
+  # builds a .3dsx. The old pinned combo (nightly-2025-07-25 + vendored
+  # ctru-rs 2b2e0edd) no longer compiles against current libctru headers
+  # (bindgen field renames), and strip=true (--strip-all) was what made
+  # ld fail the final link ("final link failed: invalid operation").
+  # This job stays continue-on-error until a green run on the Forgejo
+  # runner proves the same combo inside the devkitarm image.
   # It is NOT the game: see ports/3ds/README.md for the real blockers.
   build-3ds-example:
     continue-on-error: true
@@ -290,11 +289,10 @@ jobs:
     name: 3DS hello probe (experimental)
     env:
       RELEASE_ASSET: horizon-3ds-hello.zip
-      RUST_TOOLCHAIN: "nightly-2025-07-25"
-      CTRU_REV: "2b2e0eddfb5f5e1b2190626120de99ca61e4b988"
+      RUST_TOOLCHAIN: "nightly"
     runs-on: ${{ vars.RUNNER_LINUX || 'ubuntu-22.04' }}
     container:
-      image: devkitpro/devkitarm:20250728
+      image: devkitpro/devkitarm:latest
     steps:
       - *disk-hygiene-step
       - name: Install host tools and Rust (pinned nightly + rust-src)
@@ -314,20 +312,11 @@ jobs:
           fetch-depth: 1
       - name: Mark workspace safe
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - name: Install cargo-3ds and pin ctru-rs via path patch
+      - name: Install cargo-3ds (ctru-rs from git HEAD, no vendor patch)
         run: |
           set -e
           rustup component add rust-src --toolchain "$RUST_TOOLCHAIN"
           cargo install --locked cargo-3ds
-          vendor="$(mktemp -d)/ctru-rs-vendor"
-          git clone --quiet https://github.com/rust3ds/ctru-rs.git "$vendor"
-          git -C "$vendor" checkout --quiet "$CTRU_REV"
-          {
-            echo ""
-            echo "[patch.'https://github.com/rust3ds/ctru-rs.git']"
-            echo "ctru-rs = { path = \"$vendor/ctru-rs\" }"
-            echo "ctru-sys = { path = \"$vendor/ctru-sys\" }"
-          } >> ports/3ds/hello/Cargo.toml
       - name: Build hello probe (cargo 3ds)
         working-directory: ports/3ds/hello
         env:
@@ -338,7 +327,7 @@ jobs:
           set -e
           export PATH="/opt/devkitpro/devkitARM/bin:$PATH"
           export BINDGEN_EXTRA_CLANG_ARGS="-I$(arm-none-eabi-gcc -print-file-name=include)"
-          cargo +nightly-2025-07-25 3ds build --release
+          cargo +nightly 3ds build --release
       - name: Package .3dsx
         run: |
           set -e

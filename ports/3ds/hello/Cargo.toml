@@ -13,7 +13,11 @@ romfs_dir = "romfs"
 
 
 [profile.release]
-strip = true
+# strip = true passes --strip-all to ld, which fails the final link
+# ("ld: final link failed: invalid operation") with current binutils.
+# Verified locally 2026-12-15 (devkitARM r68): unstripped links and
+# produces a working .3dsx; the game probe does not care about size.
+strip = false
 
 # Standalone probe: do not inherit the Horizon workspace.
 [workspace]
