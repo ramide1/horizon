@@ -12283,6 +12283,20 @@ pub(crate) fn run_with(
         horizon_client::spans::record_here(true);
     }
     let vanilla_root = options.resources.clone();
+    // Path-based registrations below read the prepared tables by path: for
+    // a single-file (zip) root they get the extracted tables directory
+    // (the ResourceRoot built later still opens the zip itself).
+    let registrations_root: PathBuf = if vanilla_root.is_file() {
+        let archive =
+            horizon_assets::resource_source::ResourceSource::archive(&vanilla_root)?;
+        horizon_assets::resource_source::extracted_prepared_dir(
+            &archive,
+            &vanilla_root,
+            &crate::game::packs::cache_dir(),
+        )?
+    } else {
+        vanilla_root.clone()
+    };
     // Saves from before 1.13 upgrade with vanilla's tables, prepared from the player's jar.
     horizon_world::datafix::set_resources(
         &std::path::absolute(&vanilla_root).unwrap_or_else(|_| vanilla_root.clone()),
@@ -12329,7 +12343,7 @@ pub(crate) fn run_with(
         .select(&std::env::current_dir()?, &early_settings.mods.enabled);
     let mod_phase = mod_api::__private::PhaseOwner::new(mod_api::__private::ModPhase::Packages);
     api_values::install_packages(options.mods.native.packages(), &options.mods.selected)?;
-    mods::install_registration_data(&vanilla_root)?;
+    mods::install_registration_data(&registrations_root)?;
     {
         use mod_api::__private::game::RegistrationContextNew;
         let context = mod_api::RegistrationContext::new();
@@ -12363,9 +12377,9 @@ pub(crate) fn run_with(
     native_density_function::install();
     native_feature_types::install();
     native_holder_set_kinds::install();
-    mods::register_components(&vanilla_root)?;
+    mods::register_components(&registrations_root)?;
     mods::register_standalone_models(options.execution_role);
-    mods::register_layer_definitions(options.execution_role, &vanilla_root);
+    mods::register_layer_definitions(options.execution_role, &registrations_root);
     mods::register_debug_entries(options.execution_role);
     mods::register_gui_layers(options.execution_role);
     mods::register_map_decoration_types();

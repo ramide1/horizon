@@ -339,11 +339,11 @@ pub(super) fn start_game<'a>(
     let prepared = match prepared {
         Some(prepared) => Some(prepared),
         None => Some(GameCpuResources::load(
-            &horizon_assets::resource_source::ResourceRoot::new(
+            &horizon_assets::resource_source::ResourceRoot::for_prepared_path(
                 options.resources.clone(),
                 packs::cache_dir(),
                 pack.source.clone(),
-            ),
+            )?,
             entity_models.as_deref(),
         )?),
     };

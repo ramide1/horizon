@@ -681,10 +681,17 @@ pub(super) fn load_resources(
         pack_error = Some(failure);
         can_rollback = false;
         root = vanilla_root.to_path_buf();
-        resolved = client_reload::stage_runtime_sprites(
-            horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
-            &runtime_sprites,
-        );
+        let rollback_source =
+            horizon_assets::resource_source::ResourceSource::for_path(&root)
+                .map_err(|e| e.to_string())?;
+        let rollback_root =
+            horizon_assets::resource_source::ResourceRoot::for_prepared_path(
+                root.clone(),
+                crate::game::packs::cache_dir(),
+                rollback_source,
+            )
+            .map_err(|e| e.to_string())?;
+        resolved = client_reload::stage_runtime_sprites(rollback_root, &runtime_sprites);
         resolved = client_reload::stage_texture_atlases(resolved, &texture_atlases);
     };
     // Every loaded game publishes scalar registry keys, including callers that
@@ -943,6 +950,20 @@ pub(super) fn load_resources(
 /// the next starts read them from one file (arismoko/horizon#1961).
 pub(super) fn write_prepared_files(root: PathBuf) {
     use horizon_core::prepared_files;
+    // A zip root has no folder to write into: its snapshot lives in the
+    // extracted tables directory (reused while the zip stamp matches).
+    let root = if root.is_file() {
+        let cache = crate::game::packs::cache_dir();
+        match horizon_assets::resource_source::ResourceSource::archive(&root)
+            .and_then(|a| {
+                horizon_assets::resource_source::extracted_prepared_dir(&a, &root, &cache)
+            }) {
+            Ok(tables) => tables,
+            Err(_) => root,
+        }
+    } else {
+        root
+    };
     if prepared_files::open(&root).is_some() || !root.join("horizon-resources.json").is_file() {
         return;
     }

@@ -1159,6 +1159,37 @@ pub(super) fn content_root(
     sources: &ModsState,
 ) -> horizon_client::Result<horizon_assets::resource_source::ResourceRoot> {
     let _step = horizon_client::spans::startup::step("mods.content_root");
+    // A single-file (zip) prepared root: with no mods it loads straight
+    // from the archive (assets are never extracted; only the prepared
+    // tables are materialized into the cache for path-based readers).
+    // With mods, the overlay machinery copies a folder around, so the
+    // archive is materialized whole and the launch proceeds from there.
+    // A tables directory extracted from a zip (options.resources can
+    // round-trip through prepared()) rebuilds as that zip's root.
+    let zip_origin = if root.is_file() {
+        Some(root.to_path_buf())
+    } else {
+        std::fs::read_to_string(root.join(".zip-source-stamp"))
+            .ok()
+            .and_then(|s| s.lines().nth(1).map(PathBuf::from))
+            .filter(|p| p.is_file())
+    };
+    if let Some(zip_path) = zip_origin {
+        let root = zip_path.as_path();
+        let cache = crate::game::packs::cache_dir();
+        let has_mods = !sources.selected.is_empty()
+            || !sources.dev.is_empty()
+            || !sources.native.packages().is_empty();
+        if !has_mods {
+            return Ok(horizon_assets::resource_source::ResourceRoot::zip_root(
+                root.to_path_buf(),
+                cache,
+            )?);
+        }
+        let extracted =
+            horizon_assets::resource_source::materialized_archive_dir(root, &cache)?;
+        return content_root(&extracted, sources);
+    }
     let jar_store = horizon_client::logging::game_home().join("jars");
     let overlay = {
         let _step = horizon_client::spans::startup::step("mods.overlay");

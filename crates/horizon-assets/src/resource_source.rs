@@ -179,6 +179,32 @@ impl ResourceRoot {
             packs_override_leaves: false,
         }))
     }
+    /// A root whose prepared path may be a single zip file instead of a
+    /// folder (the handheld payload): `source` and the passive `data`
+    /// read straight from the archive, while `prepared` points at a
+    /// cache directory holding every entry outside `assets/` (the
+    /// registry tables the legacy path-based readers still open by
+    /// filesystem path), extracted once per zip stamp. A directory
+    /// path behaves exactly like [`ResourceRoot::new`].
+    pub fn for_prepared_path(
+        prepared: PathBuf,
+        cache: PathBuf,
+        source: ResourceSource,
+    ) -> io::Result<Self> {
+        if !prepared.is_file() {
+            return Ok(Self::new(prepared, cache, source));
+        }
+        let archive = ResourceSource::archive(&prepared)?;
+        let tables = extracted_prepared_dir(&archive, &prepared, &cache)?;
+        Ok(Self::new(tables, cache, source).with_data(archive, ResourceSource::default()))
+    }
+    /// A root over one prepared zip file: assets and passive data are
+    /// read from the archive itself (nothing under `assets/` is ever
+    /// extracted); see [`ResourceRoot::for_prepared_path`].
+    pub fn zip_root(zip_path: PathBuf, cache: PathBuf) -> io::Result<Self> {
+        let archive = ResourceSource::archive(&zip_path)?;
+        Self::for_prepared_path(zip_path, cache, archive)
+    }
     /// Passive server data is independent of the client's selected asset packs.
     pub fn with_data(self, data: ResourceSource, data_changes: ResourceSource) -> Self {
         Self(Arc::new(Root {
@@ -245,6 +271,102 @@ impl ResourceRoot {
         &self.0.source
     }
 }
+fn zip_stamp(path: &Path) -> io::Result<String> {
+    let meta = fs::metadata(path)?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs());
+    Ok(format!("{}:{mtime}", meta.len()))
+}
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for &b in bytes {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// Extract an archive's entries into the cache, reusing a previous
+/// extraction while the zip's stamp (size + mtime) is unchanged. With
+/// `include_assets` every entry lands in `zip-full-<hash>`; without it
+/// only the entries outside `assets/` (the prepared tables) land in
+/// `zip-prepared-<hash>`.
+fn extract_archive_to(
+    archive: &ResourceSource,
+    zip_path: &Path,
+    cache: &Path,
+    include_assets: bool,
+) -> io::Result<PathBuf> {
+    let stamp = zip_stamp(zip_path)?;
+    let mut key = zip_path.as_os_str().as_encoded_bytes().to_vec();
+    key.extend(stamp.as_bytes());
+    if include_assets {
+        key.push(b'f');
+    }
+    let hash = fnv1a(&key);
+    let dir = cache.join(format!(
+        "zip-{}-{hash:016x}",
+        if include_assets { "full" } else { "prepared" }
+    ));
+    let stamp_path = dir.join(".zip-source-stamp");
+    let reusable = fs::read_to_string(&stamp_path)
+        .map(|s| s.lines().next() == Some(stamp.as_str()))
+        .unwrap_or(false);
+    if reusable && dir.join("registries.json").is_file() {
+        return Ok(dir);
+    }
+    fs::create_dir_all(cache)?;
+    let tmp = cache.join(format!(".zip-extract-{hash:016x}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp)?;
+    let budget = std::sync::atomic::AtomicU64::new(u64::MAX);
+    for name in archive.list("") {
+        if !include_assets && name.starts_with("assets/") {
+            continue;
+        }
+        if !stays_inside(&name) {
+            continue;
+        }
+        let dest = tmp.join(&name);
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut out = fs::File::create(&dest)?;
+        archive.copy_to(&name, &mut out, &budget)?;
+    }
+    // Line 2 keeps the zip's own path: a tables directory handed back as
+    // a root (options.resources round-trips through prepared()) can be
+    // recognized and rebuilt as the zip root instead of a plain folder.
+    fs::write(
+        tmp.join(".zip-source-stamp"),
+        format!("{stamp}\n{}\n", zip_path.display()),
+    )?;
+    let _ = fs::remove_dir_all(&dir);
+    fs::rename(&tmp, &dir)?;
+    Ok(dir)
+}
+
+/// The cache directory holding a prepared zip's tables (everything
+/// outside `assets/`), extracted on first use per zip stamp.
+pub fn extracted_prepared_dir(
+    archive: &ResourceSource,
+    zip_path: &Path,
+    cache: &Path,
+) -> io::Result<PathBuf> {
+    extract_archive_to(archive, zip_path, cache, false)
+}
+
+/// A full materialization of a prepared zip (every entry extracted),
+/// for the overlay flows that copy a prepared folder around.
+pub fn materialized_archive_dir(zip_path: &Path, cache: &Path) -> io::Result<PathBuf> {
+    let archive = ResourceSource::archive(zip_path)?;
+    extract_archive_to(&archive, zip_path, cache, true)
+}
+
 impl Default for ResourceSource {
     fn default() -> Self {
         Self::indexed(BTreeMap::new())
@@ -419,6 +541,15 @@ impl ResourceSource {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn archive(path: &Path) -> io::Result<Self> {
         Ok(Self::opened_archive(Zip::open(path)?))
+    }
+    /// The source for a path that may be a folder or a single zip file.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn for_path(path: &Path) -> io::Result<Self> {
+        if path.is_file() {
+            Self::archive(path)
+        } else {
+            Ok(Self::directory(path.to_path_buf()))
+        }
     }
     /// Share an archive that was already opened while discovering its metadata.
     #[cfg(not(target_arch = "wasm32"))]
@@ -913,6 +1044,45 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+    #[test]
+    fn zip_root_reads_assets_from_archive_and_extracts_only_tables() {
+        let fixture = Fixture::new();
+        let zip_path = fixture.archive(
+            "prepared.zip",
+            &[
+                ("registries.json", b"{\"minecraft:item\":{}}"),
+                ("commands.json", b"{}"),
+                ("biome-parameters/x.json", b"{\"biome\":1}"),
+                ("assets/minecraft/textures/block/stone.png", &[1, 2, 3, 4]),
+                ("assets/minecraft/sounds/note.ogg", &[9, 9, 9]),
+            ],
+        );
+        let cache = fixture.0.join("cache");
+        let root = ResourceRoot::zip_root(zip_path.clone(), cache.clone()).unwrap();
+        // Assets and passive data read straight from the archive.
+        assert_eq!(
+            root.source()
+                .read("assets/minecraft/textures/block/stone.png")
+                .unwrap(),
+            [1, 2, 3, 4]
+        );
+        assert_eq!(
+            root.data().read("registries.json").unwrap(),
+            b"{\"minecraft:item\":{}}".to_vec()
+        );
+        // Path-based readers get the extracted tables, never the assets.
+        assert!(root.prepared().join("registries.json").is_file());
+        assert!(root.prepared().join("biome-parameters/x.json").is_file());
+        assert!(
+            !root
+                .prepared()
+                .join("assets/minecraft/textures/block/stone.png")
+                .exists()
+        );
+        // A second open reuses the same extracted tables directory.
+        let again = ResourceRoot::zip_root(zip_path, cache).unwrap();
+        assert_eq!(again.prepared(), root.prepared());
     }
     #[cfg(unix)]
     #[test]

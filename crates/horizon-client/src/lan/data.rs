@@ -690,6 +690,32 @@ impl SyncData {
         sources: &crate::crafting::ResolvedSources,
     ) -> Result<Self, String> {
         use crate::spans::startup;
+        // A single-file (zip) prepared root: the path-based readers below
+        // (Builtin::find, content identity, command tree, recipes) open
+        // files by path, so point them at the extracted tables directory
+        // (everything outside `assets/`); the asset tree itself stays in
+        // the archive and is read through the ResourceRoot's source.
+        let tables_buf = if resources.is_file() {
+            let archive =
+                horizon_assets::resource_source::ResourceSource::archive(resources)
+                    .map_err(|e| e.to_string())?;
+            // Same cache dir as packs::cache_dir(), spelled out: this file
+            // also compiles into horizon-client-lib, which has no `game`.
+            let cache_dir = std::env::current_dir()
+                .unwrap_or_default()
+                .join(".horizon-cache/resourcepacks");
+            Some(
+                horizon_assets::resource_source::extracted_prepared_dir(
+                    &archive,
+                    resources,
+                    &cache_dir,
+                )
+                .map_err(|e| e.to_string())?,
+            )
+        } else {
+            None
+        };
+        let resources: &Path = tables_buf.as_deref().unwrap_or(resources);
         let registries_step = startup::step("sync.registries");
         let builtin = with_custom_stats(
             Builtin::find(resources)

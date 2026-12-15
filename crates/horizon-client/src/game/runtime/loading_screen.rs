@@ -557,6 +557,34 @@ pub(super) fn missing_resources(
     get: Option<horizon_hooks::GetTheGame>,
 ) -> Option<String> {
     let shown = std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf());
+    // A single-file (zip) root carries the manifest inside the archive.
+    if root.is_file() {
+        use horizon_assets::resource_source::ResourceSource;
+        let manifest = ResourceSource::archive(root)
+            .ok()
+            .filter(|src| src.contains("horizon-resources.json"))
+            .and_then(|src| src.read("horizon-resources.json").ok());
+        return match manifest {
+            Some(bytes) if bytes.iter().all(u8::is_ascii_whitespace) => Some(format!(
+                "Horizon's prepared game files are damaged: horizon-resources.json is empty in {}\n\
+                 Prepare them again with the launcher, or: horizon-prepare --prepare",
+                shown.display()
+            )),
+            Some(bytes) if serde_json::from_slice::<serde_json::Value>(&bytes).is_err() => {
+                Some(format!(
+                    "Horizon's prepared game files are damaged: horizon-resources.json is not valid JSON in {}\n\
+                     Prepare them again with the launcher, or: horizon-prepare --prepare",
+                    shown.display()
+                ))
+            }
+            Some(_) => None,
+            None => Some(format!(
+                "Horizon's prepared game files are missing: no horizon-resources.json in {}\n\
+                 horizon-prepare --prepare, or pass --resources <folder>",
+                shown.display()
+            )),
+        };
+    }
     if !root.join("horizon-resources.json").is_file() {
         let launcher = get.map_or(String::new(), |get| {
             format!(
