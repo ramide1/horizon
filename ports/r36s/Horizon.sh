@@ -191,20 +191,22 @@ else
   printf 'enableVsync:false\n' > "$GAMEDIR/options.txt"
 fi
 
-# Present mode Mailbox (with the vsync off above): Immediate segfaults on
-# device at the title renderer rebuild (EGL BAD_CONTEXT after the surface
-# release/recreate, exit 139 in the Launcherlog) while Fifo stalls
-# presents headless. Mailbox is the remaining non-blocking mode; forced
-# in horizon-graphics.txt (beside options.txt) like the vsync above.
+# Present mode Immediate (with the vsync off above), forced in
+# horizon-graphics.txt (beside options.txt) like the vsync above: the
+# GL backend here offers no Mailbox (falls back to Fifo, whose presents
+# stall headless), and Immediate presents fine but segfaulted under
+# crusty_x11egl at the title renderer rebuild (EGL BAD_CONTEXT after
+# the surface release/recreate, exit 139). The system mode below runs
+# the firmware's own EGL without crusty's surface hooks.
 GRAPHICS_FILE="$GAMEDIR/horizon-graphics.txt"
 if [ -f "$GRAPHICS_FILE" ]; then
   if grep -q '^presentMode:' "$GRAPHICS_FILE"; then
-    sed -i 's/^presentMode:.*/presentMode:mailbox/' "$GRAPHICS_FILE"
+    sed -i 's/^presentMode:.*/presentMode:immediate/' "$GRAPHICS_FILE"
   else
-    printf 'presentMode:mailbox\n' >> "$GRAPHICS_FILE"
+    printf 'presentMode:immediate\n' >> "$GRAPHICS_FILE"
   fi
 else
-  printf 'presentMode:mailbox\n' > "$GRAPHICS_FILE"
+  printf 'presentMode:immediate\n' > "$GRAPHICS_FILE"
 fi
 
 # Keyboard/mouse translation for inventory and menus (the gamepad itself
@@ -255,16 +257,14 @@ fi
 
 # Run from the game directory: saves, options.txt and the generated
 # player name land in $GAMEDIR; logs/crash reports go to --home.
-# crusty_x11egl: our client creates its GL context through EGL (wgpu GL),
-# not GLX like the LWJGL/SDL ports that use crusty_glx_gl4es; the x11egl
-# frontend hooks EGL platform display/window-surface creation for X11.
-# With crusty_glx_gl4es the GL surface creation failed on device
-# ("Failed to create surface for any enabled backend", Launcherlog), and
-# crusty_egl15compat hooks no surface creation at all (same failure).
-# x11egl surfaces work, but the client segfaulted on device (EGL
-# BAD_CONTEXT while uploading textures at the title renderer rebuild,
-# exit 139): starting the window at the panel's 720x720 (below) avoids
-# the 640x480 -> 720x720 surface recreation before that rebuild.
+# system: our client creates its GL context through EGL (wgpu GL), not
+# GLX like the LWJGL/SDL ports that use crusty_glx_gl4es. Modes tried on
+# device: crusty_glx_gl4es and crusty_egl15compat never created a surface
+# ("Failed to create surface for any enabled backend"); crusty_x11egl
+# created surfaces and presented, but segfaulted (EGL BAD_CONTEXT) at
+# the title renderer rebuild's surface release/recreate (exit 139),
+# while its Fifo stalls presents headless. system runs westonwrap's
+# Xwayland with the firmware's own EGL and no crusty hooks.
 # WAYLAND_DISPLAY is cleared for the app so winit takes the X11 path
 # (our build links x11rb, no libwayland). Graphics is pinned to OpenGL:
 # RK3326/Mali-G31 firmwares ship no Vulkan ICD, and probing Vulkan aborts
@@ -273,7 +273,7 @@ fi
 # WRAPPED_LIBRARY_PATH is the
 # westonwrap channel for our bundled libs (plain LD_LIBRARY_PATH in the
 # outer env would be replaced by crusty's own paths).
-$ESUDO env CRUSTY_SHOW_CURSOR=1 WRAPPED_LIBRARY_PATH="$GAMEDIR/libs" $weston_dir/westonwrap.sh headless noop kiosk crusty_x11egl \
+$ESUDO env CRUSTY_SHOW_CURSOR=1 WRAPPED_LIBRARY_PATH="$GAMEDIR/libs" $weston_dir/westonwrap.sh headless noop kiosk system \
   env WAYLAND_DISPLAY= HORIZON_GRAPHICS_API=opengl WGPU_BACKEND=gl \
       HORIZON_HOME="$GAMEDIR/home" \
       HORIZON_MSA_CLIENT_ID="${HORIZON_MSA_CLIENT_ID:-}" \
