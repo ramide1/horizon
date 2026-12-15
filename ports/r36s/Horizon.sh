@@ -198,11 +198,15 @@ fi
 # crusty_glx_gl4es (same pattern as the minecraftjava and LCEPort ports):
 # provides the X11 stub + GLX interception westonwrap sets up for the app.
 # WAYLAND_DISPLAY is cleared for the app so winit takes the X11 path
-# (our build links x11rb, no libwayland); WRAPPED_LIBRARY_PATH is the
+# (our build links x11rb, no libwayland). Graphics is pinned to OpenGL:
+# RK3326/Mali-G31 firmwares ship no Vulkan ICD, and probing Vulkan aborts
+# the process inside the loader (SIGABRT) before the renderer's
+# Vulkan->GL fallback can catch an Err (seen in the R36S Launcherlog).
+# WRAPPED_LIBRARY_PATH is the
 # westonwrap channel for our bundled libs (plain LD_LIBRARY_PATH in the
 # outer env would be replaced by crusty's own paths).
 $ESUDO env CRUSTY_SHOW_CURSOR=1 WRAPPED_LIBRARY_PATH="$GAMEDIR/libs" $weston_dir/westonwrap.sh headless noop kiosk crusty_glx_gl4es \
-  env WAYLAND_DISPLAY= \
+  env WAYLAND_DISPLAY= HORIZON_GRAPHICS_API=opengl WGPU_BACKEND=gl \
       HORIZON_HOME="$GAMEDIR/home" \
       ${WGPU_BACKEND:+WGPU_BACKEND="$WGPU_BACKEND"} \
   ./horizon-client \
