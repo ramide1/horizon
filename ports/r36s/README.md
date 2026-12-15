@@ -127,6 +127,8 @@ Optional `horizon.env` next to `Horizon.sh` (sourced before launch):
 ```sh
 HORIZON_RENDER_DISTANCE=4   # default 6; lower on 1 GB devices
 # WGPU_BACKEND=gl           # unset = Vulkan first, GL fallback; force gl/vulkan here
+# HORIZON_MSA_CLIENT_ID=... # the launcher's Azure app id: enables the in-game
+                            # Microsoft sign-in (Options > Account)
 ```
 
 To quick-join a multiplayer server on launch, put its address (`host` or
@@ -140,8 +142,9 @@ There is no launcher on the device, so accounts work like this:
 - **Offline name (default):** on first run the game generates a name
   (`Player#####`) and keeps it in `horizon/horizon-player.txt`
   (`name:...`, next to `options.txt`) — edit that line to choose your
-  name, or put the name alone (one line, 3–16 letters/digits/underscore)
-  in `horizon/player.txt` and the launcher passes it as `--name`.
+  name, or use **Options → Account…** in game, which edits the same
+  file. Putting the name alone (one line, 3–16 letters/digits/underscore)
+  in `horizon/player.txt` also works: the launcher passes it as `--name`.
   `player.txt` wins over `horizon-player.txt`. Offline names work for
   single-player, LAN and `online_mode=false` servers.
 - **Microsoft account:** sign in on a PC with the Horizon launcher
@@ -157,8 +160,15 @@ There is no launcher on the device, so accounts work like this:
   (mint right before copying). The launcher passes it as `--session-file`,
   which gives the real account name/UUID for online-mode servers.
   Sessions expire (the launcher on the PC renews them), so expect to
-  re-mint and re-copy periodically. A native on-device sign-in (device
-  code from the port itself) does not exist yet.
+  re-mint and re-copy periodically.
+- **In-game Microsoft sign-in:** with `HORIZON_MSA_CLIENT_ID` set in
+  `horizon.env` (the same Azure app registration the PC launcher uses;
+  without it the button stays greyed), **Options → Account… → Sign in
+  with Microsoft...** shows a device code and address: enter it in a
+  browser on any device and the port signs in by itself. The account
+  is kept in `horizon/horizon-account.json` and renewed on every
+  start, so no session file is needed afterwards; **Sign Out** on the
+  same page forgets it.
 
 ## Limitations (read before reporting “doesn't start”)
 
