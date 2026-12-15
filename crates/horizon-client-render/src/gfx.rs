@@ -3153,6 +3153,7 @@ impl Renderer {
         display: output::DisplayReading,
     ) -> Result<Self> {
         shader_loop_proofs();
+        let mut reused_surface = false;
         let Opened {
             instance,
             surface,
@@ -3177,6 +3178,7 @@ impl Renderer {
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .take();
+                        reused_surface = spare.is_some();
                         Some(match spare {
                             Some(surface) => surface,
                             None => renderer.instance.create_surface(window.clone())?,
@@ -3233,6 +3235,9 @@ impl Renderer {
                 surface.get_capabilities(&adapter),
                 size,
                 previous.map(|renderer| renderer.config.present_mode),
+                previous
+                    .filter(|_| reused_surface)
+                    .map(|renderer| &renderer.config),
                 window_on_wayland(&window),
                 previous.is_none(),
             )?),
