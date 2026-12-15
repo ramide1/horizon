@@ -76,8 +76,12 @@ jobs:
       RELEASE_ASSET: horizon-portmaster-r36s.zip
       RUST_VERSION: "1.97.0"
     runs-on: ${{ vars.RUNNER_LINUX || 'ubuntu-22.04' }}
+    # Ubuntu 24.04 (glibc 2.39), NOT 26.04: a 26.04 build links against
+    # GLIBC_2.43 and dies instantly on device firmwares shipping glibc
+    # 2.41 (dArkOS CFW_GLIBC=241; seen in the R36S Launcherlog). The
+    # package-portmaster.sh glibc guard enforces <= 2.41 regardless.
     container:
-      image: ubuntu:26.04
+      image: ubuntu:24.04
     steps:
       - &disk-hygiene-step
         name: Report host disk and prune stale workspace outputs
