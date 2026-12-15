@@ -96,7 +96,12 @@ Release linking is RAM-hungry; bound jobs (`CARGO_BUILD_JOBS`) on small hosts.
 
 1. Install the port zip through PortMaster (copy it to the ports folder or
    use the PortMaster app). PortMaster fetches the `weston_pkg_0.2` runtime
-   on demand (needs internet once).
+   on demand (needs internet once). Current HarbourMaster registers it as
+   `weston_pkg_0.2.aarch64.squashfs`; the launcher renames it to the plain
+   name before mounting (same trick as the minecraftjava port) and asks
+   for the arch-suffixed name when fetching. If the port exits instantly
+   saying the Weston runtime is missing, check `Launcherlog.txt` — it
+   lists PortMaster's `libs/` contents.
 2. Copy your `assets.squashfs` (or `assets.zip`) into the port's `horizon/`
    folder, next to `horizon-client`, unless it was bundled. The squashfs
    image needs no first-run extraction; delete `horizon/.horizon-client/`

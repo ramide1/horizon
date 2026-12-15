@@ -54,22 +54,44 @@ fi
 weston_dir=/tmp/weston
 $ESUDO mkdir -p "${weston_dir}"
 weston_runtime="weston_pkg_0.2"
-# Some firmwares download runtimes with an arch suffix; normalize the name.
-if [ -f "$controlfolder/libs/${weston_runtime}.aarch64.squashfs" ]; then
-  mv "$controlfolder/libs/${weston_runtime}.aarch64.squashfs" "$controlfolder/libs/${weston_runtime}.squashfs"
-fi
+# Current HarbourMaster registers runtimes with an arch suffix
+# (weston_pkg_0.2.aarch64.squashfs); the plain name is unknown to it and
+# runtime_check with the plain name fails. Same dance as the
+# minecraftjava port: rename the arch-suffixed file to the plain name
+# so the mount below finds it without asking HarbourMaster at all.
+normalize_weston_runtime() {
+  if [ -f "$controlfolder/libs/${weston_runtime}.aarch64.squashfs" ]; then
+    mv "$controlfolder/libs/${weston_runtime}.aarch64.squashfs" "$controlfolder/libs/${weston_runtime}.squashfs"
+  fi
+}
+normalize_weston_runtime
 if [ ! -f "$controlfolder/libs/${weston_runtime}.squashfs" ]; then
   if [ ! -f "$controlfolder/harbourmaster" ]; then
     pm_message "This port requires the latest PortMaster to run, please go to https://portmaster.games/ for more info."
     sleep 5
     exit 1
   fi
-  $ESUDO $controlfolder/harbourmaster --quiet --no-check runtime_check "${weston_runtime}.squashfs"
+  # Ask for the arch-suffixed name first (current registry), then the
+  # plain name (older HarbourMaster builds), renaming after each try.
+  $ESUDO $controlfolder/harbourmaster --quiet --no-check runtime_check "${weston_runtime}.aarch64.squashfs"
+  normalize_weston_runtime
+  if [ ! -f "$controlfolder/libs/${weston_runtime}.squashfs" ]; then
+    $ESUDO $controlfolder/harbourmaster --quiet --no-check runtime_check "${weston_runtime}.squashfs"
+    normalize_weston_runtime
+  fi
 fi
+echo "PortMaster libs: $(ls "$controlfolder/libs" 2>/dev/null | tr '\n' ' ')"
 if [[ "$PM_CAN_MOUNT" != "N" ]]; then
     $ESUDO umount "${weston_dir}" 2>/dev/null
 fi
 $ESUDO mount "$controlfolder/libs/${weston_runtime}.squashfs" "${weston_dir}"
+# Fail loudly here instead of dying seconds later on a missing
+# westonwrap.sh (which looks like an instant crash back to the menu).
+if [ ! -f "${weston_dir}/westonwrap.sh" ]; then
+  pm_message "The weston_pkg_0.2 runtime is missing or failed to mount (see Launcherlog.txt). Connect the device to the internet and launch the port again, or install the runtime through the PortMaster app."
+  sleep 5
+  exit 1
+fi
 
 # Bundled aarch64 shared libraries staged by package-portmaster.sh take
 # precedence over any system copies (ArkOS ships few of them).
