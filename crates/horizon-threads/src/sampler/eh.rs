@@ -1,17 +1,25 @@
 //! Unwinds a copied stack with the loaded objects' `.eh_frame` tables (framehop); runs on the draining thread only.
 
-use std::collections::HashSet;
 use std::ffi::{CStr, c_int, c_void};
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+use std::collections::HashSet;
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 use std::fs::File;
 use std::ops::Range;
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 use std::sync::Arc;
 
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 use framehop::{CacheNative, MayAllocateDuringUnwind, Module, ModuleSectionInfo};
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 use framehop::{Unwinder, UnwinderNative};
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 use object::{Object, ObjectSection, ReadCache};
 
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 use super::Regs;
 
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 type Data = Arc<[u8]>;
 
 /// A loaded ELF object: its file, load bias and address range.
@@ -22,8 +30,10 @@ pub(crate) struct Loaded {
 }
 
 /// An ELF file's sections as framehop wants them; only the unwind tables are read, not the code.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 struct Sections<'a>(object::File<'a, &'a ReadCache<File>>);
 
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 impl ModuleSectionInfo<Data> for Sections<'_> {
     fn base_svma(&self) -> u64 {
         0
@@ -61,9 +71,9 @@ unsafe extern "C" fn collect(
         None => return 0,
     };
     let loads = phdrs.iter().filter(|p| p.p_type == libc::PT_LOAD);
-    let lo = loads.clone().map(|p| p.p_vaddr).min();
-    let hi = loads.map(|p| p.p_vaddr + p.p_memsz).max();
-    let base = info.dlpi_addr;
+    let lo = loads.clone().map(|p| u64::from(p.p_vaddr)).min();
+    let hi = loads.map(|p| u64::from(p.p_vaddr) + u64::from(p.p_memsz)).max();
+    let base = info.dlpi_addr as u64;
     if let (Some(lo), Some(hi)) = (lo, hi) {
         out.push(Loaded {
             path,
@@ -87,6 +97,7 @@ pub(crate) fn loaded_modules() -> Vec<Loaded> {
     modules
 }
 
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn load(m: &Loaded) -> Option<Module<Data>> {
     let cache = ReadCache::new(File::open(&m.path).ok()?);
     let file = object::File::parse(&cache).ok()?;
@@ -108,12 +119,41 @@ fn native(r: &Regs) -> framehop::UnwindRegsNative {
     framehop::UnwindRegsNative::new(r.lr as u64, r.sp as u64, r.fp as u64)
 }
 
+/// framehop's native unwinder exists only on x86_64/aarch64; elsewhere sampling cannot start
+/// (the handler is never installed), so unwinding a stack copy yields no frames.
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+pub struct StackUnwinder;
+
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+impl StackUnwinder {
+    pub fn new() -> Self {
+        Self
+    }
+
+    pub fn refresh(&mut self) {}
+
+    pub fn unwind(&mut self, _regs: &super::Regs, _stack: &[u8], _out: &mut [usize]) -> usize {
+        0
+    }
+
+    pub fn unwind_with(
+        &mut self,
+        _regs: &super::Regs,
+        _read: impl FnMut(u64) -> Result<u64, ()>,
+        _out: &mut [usize],
+    ) -> usize {
+        0
+    }
+}
+
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 pub struct StackUnwinder {
     unwinder: UnwinderNative<Data, MayAllocateDuringUnwind>,
     cache: CacheNative<MayAllocateDuringUnwind>,
     seen: HashSet<u64>,
 }
 
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 impl StackUnwinder {
     pub fn new() -> Self {
         Self {

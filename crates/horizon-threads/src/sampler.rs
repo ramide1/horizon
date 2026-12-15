@@ -1,4 +1,6 @@
 //! In-process stack sampling of named threads: per-thread rings filled by a signal handler, nothing running while off.
+// On targets without a sampling handler the session cannot start, leaving the ring machinery unused.
+#![cfg_attr(not(any(target_arch = "x86_64", target_arch = "aarch64")), allow(dead_code))]
 
 use std::alloc::{Layout, alloc_zeroed, dealloc};
 use std::cell::{Cell, RefCell};
@@ -613,11 +615,22 @@ impl Session {
                         0
                     }
                     TAG_FRAMES => {
-                        let (words, _) = payload.as_chunks::<8>();
-                        for (slot, w) in record.frames.iter_mut().zip(words) {
-                            *slot = usize::from_ne_bytes(*w);
+                        #[cfg(target_pointer_width = "64")]
+                        {
+                            let (words, _) = payload.as_chunks::<8>();
+                            for (slot, w) in record.frames.iter_mut().zip(words) {
+                                *slot = usize::from_ne_bytes(*w);
+                            }
+                            payload.len() / 8
                         }
-                        payload.len() / 8
+                        #[cfg(target_pointer_width = "32")]
+                        {
+                            let (words, _) = payload.as_chunks::<4>();
+                            for (slot, w) in record.frames.iter_mut().zip(words) {
+                                *slot = u32::from_ne_bytes(*w) as usize;
+                            }
+                            payload.len() / 4
+                        }
                     }
                     _ => {
                         let unwinder = self.unwinder.get_or_insert_with(eh::StackUnwinder::new);
