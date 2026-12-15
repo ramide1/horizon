@@ -363,7 +363,7 @@ pub(super) fn apply(
                 m.extra.counter2 = i32::from(*converting);
             }
             // ZombieVillager.DATA_CONVERTING_ID (before its villager data).
-            (Species::ZombieVillager, 19, Value::Bool(converting)) => {
+            (Species::ZombieVillager, 20, Value::Bool(converting)) => {
                 zombie_villager::set_converting(m, *converting);
             }
             // AbstractVillager.DATA_UNHAPPY_COUNTER (after AgeableMob's two):
@@ -412,9 +412,9 @@ pub(super) fn apply(
                 m.extra.variant2 = (*spell).max(0) as u8;
             }
             // Villager.DATA_VILLAGER_DATA and ZombieVillager's (after
-            // Zombie's three): what VillagerProfessionLayer draws.
+            // Zombie's four): what VillagerProfessionLayer draws.
             (Species::Villager, 19, Value::Ids(data))
-            | (Species::ZombieVillager, 20, Value::Ids(data)) => villager_data(m, data, builtin),
+            | (Species::ZombieVillager, 21, Value::Ids(data)) => villager_data(m, data, builtin),
             // Mannequin.DATA_PROFILE (after Avatar's two): whose skin it
             // wears; update_remote_skins resolves it like a tab player's.
             (Species::Mannequin, 17, Value::Profile(profile)) => {
@@ -1709,11 +1709,11 @@ mod tests {
             )],
         );
         assert_eq!(name(&m), ("desert", "librarian", 123456));
-        // A zombie villager's data comes after Zombie's three entries.
+        // A zombie villager's data comes after Zombie's four entries.
         let mut z = mob("minecraft:zombie_villager").unwrap();
         apply(
             &mut z,
-            &[(20, s::VILLAGER_DATA, Value::Ids(vec![desert, farmer, 3]))],
+            &[(21, s::VILLAGER_DATA, Value::Ids(vec![desert, farmer, 3]))],
         );
         assert_eq!(name(&z), ("desert", "farmer", 3));
     }

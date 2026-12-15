@@ -879,16 +879,17 @@ pub(super) fn mob_meta_sync(
             }
             defaults.push((19, serializer::BOOLEAN, Value::Bool(false)));
         }
-        // Villager.DATA_VILLAGER_DATA and ZombieVillager's (after Zombie's three).
+        // Villager.DATA_VILLAGER_DATA and ZombieVillager's (after Zombie's
+        // four: baby, special type and the drowned/frostbite conversion flags).
         "minecraft:villager" | "minecraft:zombie_villager" => {
             if kind == "minecraft:villager" {
                 unhappy_counter(m, meta, defaults);
             } else {
                 // ZombieVillager.DATA_CONVERTING_ID: the cure's shaking.
                 if horizon_client::mobs::zombie_villager::is_converting(m) {
-                    meta.push((19, serializer::BOOLEAN, Value::Bool(true)));
+                    meta.push((20, serializer::BOOLEAN, Value::Bool(true)));
                 }
-                defaults.push((19, serializer::BOOLEAN, Value::Bool(false)));
+                defaults.push((20, serializer::BOOLEAN, Value::Bool(false)));
             }
             let villager_type = if e.villager_type.is_some() {
                 "minecraft:plains"
@@ -901,7 +902,7 @@ pub(super) fn mob_meta_sync(
                 sync.id("minecraft:villager_type", villager_type),
                 id("minecraft:villager_profession", profession),
             ) {
-                let index = if kind == "minecraft:villager" { 19 } else { 20 };
+                let index = if kind == "minecraft:villager" { 19 } else { 21 };
                 let level = e.villager_level.max(1);
                 meta.push((
                     index,
