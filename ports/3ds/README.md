@@ -60,9 +60,10 @@ layout as the R36S port, under `sd:/horizon/`:
   `sd:/horizon/assets.zip` presence check and `config/` creation). It
   proves the nightly + cargo-3ds + devkitARM path and produces a
   `.3dsx` homebrew binary. It is **not** Horizon code and shares no
-  crates with the game. Pin `nightly-2025-07-25` (cargo-3ds's oldest
-  supported nightly): latest nightly currently fails the final link
-  (`ld: final link failed: invalid operation`) with cargo-3ds 0.1.5.
+  crates with the game. Verified working locally on 2026-12-15 with the
+  *latest* nightly + ctru-rs HEAD + `strip = false` (see below); the
+  previously pinned combo (nightly-2025-07-25 + vendored ctru-rs) no
+  longer compiles against current libctru headers.
 - CI job `build-3ds-example` in `.forgejo/workflows/build.yml` builds
   `hello/` inside the `devkitpro/devkitarm` container (nightly +
   `cargo install --locked cargo-3ds`, then `cargo 3ds build --release`).
@@ -71,36 +72,41 @@ layout as the R36S port, under `sd:/horizon/`:
 
 ## Building the probe locally
 
+Verified recipe (2026-12-15, Arch host with devkitPro packages
+`devkitARM libctru citro3d citro2d tex3ds general-tools 3dslink`
+installed, i.e. devkitARM r68 / libctru 2.7.1):
+
 ```sh
-docker run --rm -it -v "$PWD:/work" -w /work devkitpro/devkitarm:20250728 bash
-# inside (the exact recipe the CI job uses):
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain nightly-2025-07-25
-export PATH="$HOME/.cargo/bin:/opt/devkitpro/devkitARM/bin:$PATH"
+rustup toolchain install nightly --profile minimal
+rustup component add rust-src --toolchain nightly
+cargo install --locked cargo-3ds        # 0.1.5
+# cargo-3ds shells out to smdhtool / 3dsxtool / mkromfs3ds, which the
+# Arch devkitpro packages do NOT ship (the upstream installer and the
+# devkitpro/devkitarm docker image do). Build them from source into a
+# scratch bin dir and put it first in PATH:
+git clone https://github.com/devkitPro/3dstools.git && cd 3dstools
+./autogen.sh && ./configure && make -j   # smdhtool, 3dsxtool, mkromfs3ds
+
+export PATH="$PWD:$HOME/.cargo/bin:/opt/devkitpro/devkitARM/bin:$PATH"
 export DEVKITPRO=/opt/devkitpro DEVKITARM=/opt/devkitpro/devkitARM
-rustup component add rust-src --toolchain nightly-2025-07-25
-cargo install --locked cargo-3ds
-# pin ctru-rs to the last rev that builds on nightly-2025-07-25 via a
-# path [patch] (unpinned git deps otherwise pull a second ctru-sys
-# from HEAD and collide on links = "ctru"):
-vendor="$(mktemp -d)/ctru-rs-vendor"
-git clone --quiet https://github.com/rust3ds/ctru-rs.git "$vendor"
-git -C "$vendor" checkout --quiet 2b2e0eddfb5f5e1b2190626120de99ca61e4b988
-printf '\n[patch."https://github.com/rust3ds/ctru-rs.git"]\nctru-rs = { path = "%s/ctru-rs" }\nctru-sys = { path = "%s/ctru-sys" }\n' "$vendor" "$vendor" >> ports/3ds/hello/Cargo.toml
 export CFLAGS_armv6k_nintendo_3ds="-mfloat-abi=hard -mtune=mpcore -mtp=soft -march=armv6k"
 export BINDGEN_EXTRA_CLANG_ARGS="-I$(arm-none-eabi-gcc -print-file-name=include)"
-cd ports/3ds/hello && cargo +nightly-2025-07-25 3ds build --release
+cd ports/3ds/hello && cargo +nightly 3ds build --release
 # -> target/armv6k-nintendo-3ds/release/horizon-3ds-hello.3dsx (copy to SD: /3ds/)
 ```
 
-Known state at time of writing: every crate compiles (including
-`build-std` std/shim/pthread), but the **final link** fails with
-`ld: final link failed: invalid operation` across the combinations
-tried (latest nightly and nightly-2025-07-25 × devkitarm `latest` and
-`20250728`, with/without the CFLAGS and bindgen include tweaks above).
-cargo-3ds's own CI marks the latest-nightly leg `continue-on-error`
-for the same class of breakage, so the CI job here does too until a
-green run lands. Emulator check once a `.3dsx` exists: Azahar/Citra or
-`cargo 3ds run` via `3dslink` on real hardware.
+No ctru-rs vendor patch: HEAD ctru-rs tracks current libctru headers
+and needs a current nightly (the old vendored rev 2b2e0edd fails to
+compile against libctru 2.7.1 — bindgen renamed struct fields).
+
+Known state: **`.3dsx` builds locally** with the recipe above. The
+long-standing final-link failure (`ld: final link failed: invalid
+operation`) turned out to be `strip = true` in `hello/Cargo.toml`
+(`--strip-all`); with `strip = false` the link succeeds on latest
+nightly. The Forgejo CI job now mirrors this combo (latest nightly,
+`devkitarm:latest` image, no vendor patch) but stays
+`continue-on-error` until the first green runner run. Emulator check:
+Azahar/Citra locally, or `cargo 3ds run` via `3dslink` on hardware.
 
 ## Realistic next steps (if this port is ever pursued seriously)
 
