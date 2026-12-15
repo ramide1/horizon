@@ -9,6 +9,7 @@ for RK3326 handhelds (R36S and classmates) running ArkOS/JELOS/ROCKNIX.
 | `Horizon.sh` | PortMaster entry point (zip root). Mounts `weston_pkg`, extracts `assets.zip` on first run, runs the client under Weston. |
 | `horizon/port.json`, `gameinfo.xml`, `cover.png`, `horizon.gptk` | PortMaster manifest, frontend entry, cover art, gamepad→keys/mouse layer for menus. |
 | `make-assets-zip.sh` | Builds `assets.zip` on your PC from your own jar + launcher assets (see below). |
+| `create-assets-zip.sh` | Interactive wrapper: asks for an assets folder or game jar and builds `assets.zip`. |
 | `package-portmaster.sh` | Stages binary + bundled libs + templates into the port zip. |
 
 CI: `.forgejo/workflows/build.yml` (job `build-portmaster-r36s`) cross-builds
@@ -28,6 +29,13 @@ this script does the same dance and zips the result:
 ```sh
 ports/r36s/make-assets-zip.sh --output assets.zip
 ```
+
+Prefer a guided flow? `ports/r36s/create-assets-zip.sh` asks for one path —
+a prepared folder, a launcher asset store (`indexes/`+`objects/`), a launcher
+root, or a game jar (Enter auto-detects Modrinth) — and produces the same zip,
+downloading the pinned server jar prepare needs when none is around. It never
+commits or uploads anything; the resulting `assets.zip` is a Mojang-derived
+payload and must stay local (copy it to the device by hand).
 
 Defaults auto-detect a Modrinth App install (`~/.local/share/ModrinthApp/meta/…`:
 `versions/26.4/26.4.jar` + `assets/` store with `indexes/`+`objects/`).
