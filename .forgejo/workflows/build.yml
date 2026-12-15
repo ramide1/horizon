@@ -18,7 +18,12 @@
 #     itself. Optional Google Drive upload uses rclone when credentials
 #     are present. If this run was dispatched by deploy_release.yml, the
 #     same package is attached to the Forgejo release through the
-#     release-asset API.
+#     release-asset API — with one bolha-specific guard: this instance
+#     rejects HTTP bodies over ~1 MiB (413, same limit as git push,
+#     verified with a 2.5 MB release-asset POST), so the attach step
+#     skips oversized packages with a warning instead of failing the
+#     job; Drive/rclone (or splitting the package) is the delivery path
+#     for anything bigger.
 #   * `concurrency` cancels superseded runs in the same ref group.
 #   * Jobs run in explicit `container:` images; runs-on only selects the
 #     runner machine. actions/checkout + actions/cache are node actions
@@ -262,14 +267,31 @@ jobs:
           [ -n "${FORGEJO_TOKEN:-}" ] && [ -n "${FORGEJO_API_URL:-}" ] && [ -n "${REPOSITORY:-}" ] || {
             echo "::error::FORGEJO_TOKEN/FORGEJO_API_URL/REPOSITORY required"; exit 1; }
           name="$RELEASE_ASSET"; file="dist/$name"; [ -f "$file" ] || { echo "::error::$file missing"; exit 1; }
+          # This instance rejects HTTP bodies over ~1 MiB with 413 (verified
+          # on bolha.dev: 2.5 MB release-asset POST -> Payload Too Large, same
+          # limit as git push). Real packages (the R36S port zip is tens of
+          # MB) can never attach here; fail-soft with a warning and leave
+          # delivery to the rclone/Drive upload instead of reddening a good
+          # build. The guard runs BEFORE deleting any previous asset, so a
+          # skipped attach never destroys an earlier (smaller) one.
+          size="$(wc -c < "$file")"
+          if [ "$size" -gt 950000 ]; then
+            echo "::warning::$file is $size bytes; this instance caps release uploads at ~1 MiB (413). Skipping attach — deliver via rclone/Drive or split the package."
+            exit 0
+          fi
           assets="$FORGEJO_API_URL/repos/$REPOSITORY/releases/$RELEASE_ID/assets"
           list="$(curl -sSf --fail-with-body -H "Authorization: token $FORGEJO_TOKEN" "$assets")" || {
             echo "::error::could not list assets"; exit 1; }
           for id in $(printf '%s' "$list" | tr '{}' '\n' | grep -F "\"$name\"" | grep -oE '"id":[[:space:]]*[0-9]+' | grep -oE '[0-9]+' || true); do
+            echo "removing previous asset $id ($name)"
             curl -sSf --fail-with-body -X DELETE -H "Authorization: token $FORGEJO_TOKEN" "$assets/$id"
           done
+          # No --retry on the POST: it is not idempotent (same name twice is
+          # rejected), a retried transfer could leave a half-written asset.
+          echo "attaching $name ($size bytes) to release $RELEASE_ID"
           curl -sSf --fail-with-body -X POST -H "Authorization: token $FORGEJO_TOKEN" \
             -H "Content-Type: application/octet-stream" --data-binary @"$file" "$assets?name=$name"
+          echo "attached $name to release $RELEASE_ID"
 
   # ── Nintendo 3DS hello probe (experimental) ───────────────────────────
   # Toolchain probe only (ports/3ds/hello): builds the cargo-3ds template
@@ -301,7 +323,11 @@ jobs:
           set -e
           DEBIAN_FRONTEND=noninteractive apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            bash curl git ca-certificates file zip libclang-dev
+            bash curl git ca-certificates file zip libclang-dev nodejs
+          # rclone for the optional Drive upload (not in every image):
+          # without credentials the upload step skips before needing it.
+          apt-get install -y --no-install-recommends rclone || \
+            echo "::warning::rclone not available; Drive upload will be skipped"
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y \
             --profile minimal --default-toolchain "$RUST_TOOLCHAIN"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
