@@ -16,8 +16,10 @@
 #
 # Optional tweaks: create horizon.env next to this script (or override
 # the environment) for HORIZON_RENDER_DISTANCE (default 6) and
-# WGPU_BACKEND (default vulkan). Create server.txt in the port folder
-# with a server address (host or host:port) to quick-join it on launch.
+# WGPU_BACKEND (unset = auto: Vulkan first, then the OpenGL ES fallback
+# the Linux build ships; set to gl to force GL, vulkan to force Vulkan).
+# Create server.txt in the port folder with a server address
+# (host or host:port) to quick-join it on launch.
 
 XDG_DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
 
@@ -148,7 +150,7 @@ fi
 $ESUDO env CRUSTY_SHOW_CURSOR=1 WRAPPED_LIBRARY_PATH="$GAMEDIR/libs" $weston_dir/westonwrap.sh headless noop kiosk crusty_glx_gl4es \
   env LD_LIBRARY_PATH="$LD_LIBRARY_PATH" WAYLAND_DISPLAY= \
       HORIZON_HOME="$GAMEDIR/home" \
-      WGPU_BACKEND="${WGPU_BACKEND:-vulkan}" \
+      ${WGPU_BACKEND:+WGPU_BACKEND="$WGPU_BACKEND"} \
   ./horizon-client \
     --resources "$RESOURCES_PATH" \
     --game-dir "$GAMEDIR" \

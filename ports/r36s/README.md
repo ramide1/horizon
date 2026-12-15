@@ -118,7 +118,7 @@ Optional `horizon.env` next to `Horizon.sh` (sourced before launch):
 
 ```sh
 HORIZON_RENDER_DISTANCE=4   # default 6; lower on 1 GB devices
-WGPU_BACKEND=vulkan         # the client is built Vulkan-only; see below
+# WGPU_BACKEND=gl           # unset = Vulkan first, GL fallback; force gl/vulkan here
 ```
 
 To quick-join a multiplayer server on launch, put its address (`host` or
@@ -130,11 +130,14 @@ minecraftjava reference port. Without it, the game opens its title screen.
 - **Verified only structurally** (CI: aarch64 ELF, zip contents, script
   syntax). First on-device boot is still untested: check
   `horizon/Launcherlog.txt` and `horizon/home/` logs first.
-- **Graphics**: the client builds wgpu with the Vulkan backend only (no
-  GL/GLES fallback compiled in). On ArkOS/RK3326 that needs a working
-  Panfrost Vulkan stack; if Weston lives but the game dies creating a
-  surface/adapter, that's the first suspect. A GLES-enabled build would
-  be a separate patch to the `wgpu` feature set.
+- **Graphics**: the Linux build ships Vulkan *and* OpenGL ES (wgpu
+  `gles` is compiled in for non-macOS targets), and the default order
+  on Linux is Vulkan → GL (`graphicsApi` in `horizon-graphics.txt`, or
+  `WGPU_BACKEND=gl` in `horizon.env`, forces one). On ArkOS/RK3326 that
+  means Panfrost Vulkan is tried first, with Panfrost OpenGL ES as the
+  fallback. If Weston lives but the game dies creating a
+  surface/adapter, that's the first suspect — check `Launcherlog.txt`
+  for the adapter error, and try `WGPU_BACKEND=gl` to isolate Vulkan.
 - **RAM**: RK3326 handhelds have ~1 GB. The launcher defaults to render
   distance 6 and 640×480; drop `HORIZON_RENDER_DISTANCE` further if the
   kernel OOM-kills the process in big worlds.
