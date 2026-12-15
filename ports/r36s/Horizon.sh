@@ -65,7 +65,28 @@ normalize_weston_runtime() {
   fi
 }
 normalize_weston_runtime
-if [ ! -f "$controlfolder/libs/${weston_runtime}.squashfs" ]; then
+# Resolution order: PortMaster libs, the copy bundled in this port
+# (package-portmaster.sh stages it: some HarbourMaster builds know
+# neither runtime name — empty remote registry when offline — so the
+# port must not depend on runtime_check succeeding), other known libs
+# locations, and only then a HarbourMaster download.
+WESTON_SQUASHFS=""
+if [ -f "$controlfolder/libs/${weston_runtime}.squashfs" ]; then
+  WESTON_SQUASHFS="$controlfolder/libs/${weston_runtime}.squashfs"
+elif [ -f "$GAMEDIR/${weston_runtime}.squashfs" ]; then
+  WESTON_SQUASHFS="$GAMEDIR/${weston_runtime}.squashfs"
+else
+  for d in /roms/tools/PortMaster/libs /roms/ports/PortMaster/libs \
+           /opt/tools/PortMaster/libs "${XDG_DATA_HOME}/PortMaster/libs"; do
+    for f in "$d/${weston_runtime}.squashfs" "$d/${weston_runtime}.aarch64.squashfs"; do
+      if [ -f "$f" ]; then
+        WESTON_SQUASHFS="$f"
+        break 2
+      fi
+    done
+  done
+fi
+if [ -z "$WESTON_SQUASHFS" ]; then
   if [ ! -f "$controlfolder/harbourmaster" ]; then
     pm_message "This port requires the latest PortMaster to run, please go to https://portmaster.games/ for more info."
     sleep 5
@@ -79,12 +100,20 @@ if [ ! -f "$controlfolder/libs/${weston_runtime}.squashfs" ]; then
     $ESUDO $controlfolder/harbourmaster --quiet --no-check runtime_check "${weston_runtime}.squashfs"
     normalize_weston_runtime
   fi
+  [ -f "$controlfolder/libs/${weston_runtime}.squashfs" ] && \
+    WESTON_SQUASHFS="$controlfolder/libs/${weston_runtime}.squashfs"
 fi
 echo "PortMaster libs: $(ls "$controlfolder/libs" 2>/dev/null | tr '\n' ' ')"
+echo "Weston runtime source: ${WESTON_SQUASHFS:-<none>}"
+if [ -z "$WESTON_SQUASHFS" ]; then
+  pm_message "The weston_pkg_0.2 runtime is missing (see Launcherlog.txt). Connect the device to the internet and launch the port again, or install the runtime through the PortMaster app."
+  sleep 5
+  exit 1
+fi
 if [[ "$PM_CAN_MOUNT" != "N" ]]; then
     $ESUDO umount "${weston_dir}" 2>/dev/null
 fi
-$ESUDO mount "$controlfolder/libs/${weston_runtime}.squashfs" "${weston_dir}"
+$ESUDO mount "$WESTON_SQUASHFS" "${weston_dir}"
 # Fail loudly here instead of dying seconds later on a missing
 # westonwrap.sh (which looks like an instant crash back to the menu).
 if [ ! -f "${weston_dir}/westonwrap.sh" ]; then
