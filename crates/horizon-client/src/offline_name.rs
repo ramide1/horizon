@@ -47,6 +47,18 @@ pub fn load_or_create(dir: &Path) -> String {
     name
 }
 
+/// Replace the kept name (the in-game name field): validated exactly as
+/// the file's own parse accepts, so what is written is what loads back.
+pub fn set_name(dir: &Path, name: &str) -> std::io::Result<()> {
+    if !is_valid(name) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a valid player name",
+        ));
+    }
+    fs::write(dir.join(FILE), format!("{KEY}{name}\n"))
+}
+
 fn parse(text: &str) -> Option<String> {
     text.lines()
         .find_map(|line| line.trim_end_matches('\r').strip_prefix(KEY))
@@ -104,6 +116,16 @@ mod tests {
         fs::write(d.join(FILE), "name:Alex_2\r\n").unwrap();
         assert_eq!(load_or_create(&d), "Alex_2");
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn set_name_writes_a_name_that_loads_back() {
+        let d = dir("set");
+        set_name(&d, "Alex_2").unwrap();
+        assert_eq!(kept(&d).as_deref(), Some("Alex_2"));
+        set_name(&d, "has space").unwrap_err();
+        assert_eq!(kept(&d).as_deref(), Some("Alex_2"));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

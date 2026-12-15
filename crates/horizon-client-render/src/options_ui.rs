@@ -1615,6 +1615,9 @@ pub enum Page {
     /// The built-in music tracks, by situation: play one, turn any off
     /// (vanilla's `minecraft:audio/background_music` pools).
     Music,
+    /// Horizon's own: the offline player name and the Microsoft sign-in
+    /// (`auth_signin`), for launches with no launcher handing over a session.
+    Account,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Act {
@@ -1657,6 +1660,12 @@ pub(crate) enum Act {
     PlayMusicTrack(String, String),
     /// The Music page: turn this track off, or back on.
     MusicTrackOn(String, bool),
+    /// Account: keep the typed offline player name.
+    AccountSaveName,
+    /// Account: start Microsoft sign-in (the flow runs on its own thread).
+    AccountSignIn,
+    /// Account: sign out of the Microsoft account.
+    AccountSignOut,
 }
 #[derive(Clone, Debug, PartialEq)]
 enum WKind {
@@ -1832,6 +1841,12 @@ pub enum Event {
     OpenStudioFolder,
     /// Start playback from the selected Studio recording.
     OpenStudioReplay(std::path::PathBuf),
+    /// The Account page's name field: keep this offline player name (the
+    /// game validates and writes it, then answers on `account_message`).
+    AccountSaveName(String),
+    /// The Account page signed out: the game forgets the saved account and
+    /// the current session.
+    AccountSignOut,
 }
 /// A row of the Music page: the track, and the pool it is played from.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1849,6 +1864,21 @@ pub struct MusicGroup {
     /// The rows, in `sounds.json` order.
     pub tracks: Vec<MusicTrack>,
 }
+/// A Microsoft sign-in running on its own thread (`auth_signin::sign_in`):
+/// progress arrives on the channel and is polled each draw.
+struct AccountSignIn {
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    rx: std::sync::mpsc::Receiver<AccountMsg>,
+    /// The device code to show (verification address, code), until approval.
+    code: Option<(String, String)>,
+    /// The current step's label, or the waiting line before the code arrives.
+    progress: String,
+}
+enum AccountMsg {
+    Update(crate::auth_signin::Update),
+    Done(Result<crate::auth_signin::SignedIn, String>),
+}
+
 pub struct OptionsUi {
     frame_draw: Option<draw::FrameDraw>,
     pub stack: Vec<Page>,
@@ -1952,6 +1982,22 @@ pub struct OptionsUi {
     pub agent_recording: bool,
     /// The Music page's groups (set by the game when it opens the page).
     pub music_groups: Vec<MusicGroup>,
+    /// The Account page's handed-in state (the game sets these, like
+    /// `pad_glyphs`): the effective player name, the signed-in profile's
+    /// name, and whether a Microsoft client id is configured.
+    pub account_name: String,
+    pub account_signed_in: Option<String>,
+    pub account_can_sign_in: bool,
+    /// The Account page's result lines (signed in, name saved, refusals):
+    /// set by the game after it applies `account_result` / a name save.
+    pub account_message: Option<String>,
+    /// A finished sign-in for the game to apply (keep the account, set the
+    /// session): taken after each draw.
+    pub account_result: Option<crate::auth_signin::SignedIn>,
+    /// The Account page's player-name field.
+    account_name_edit: ui::EditBox,
+    /// A Microsoft sign-in in flight, if any.
+    account_signin: Option<AccountSignIn>,
     /// Keyboard focus: the interactive target currently focused.
     focus: Option<FocusId>,
     /// The focus came from keyboard or pad navigation, so the mouse wheel steps it
@@ -1994,6 +2040,9 @@ impl Default for OptionsUi {
         search.max_length = 32;
         let mut settings_search = ui::EditBox::new(0.0, 0.0, 200.0, 15.0);
         settings_search.focused = false;
+        let mut account_name_edit = ui::EditBox::new(0.0, 0.0, 200.0, 15.0);
+        account_name_edit.max_length = 16;
+        account_name_edit.focused = false;
         Self {
             frame_draw: None,
             stack: vec![Page::Main],
@@ -2050,6 +2099,13 @@ impl Default for OptionsUi {
             agent_status: Vec::new(),
             agent_recording: false,
             music_groups: Vec::new(),
+            account_name: String::new(),
+            account_signed_in: None,
+            account_can_sign_in: false,
+            account_message: None,
+            account_result: None,
+            account_name_edit,
+            account_signin: None,
             focus: None,
             focus_from_keyboard: false,
             can_change_value: false,
@@ -2404,7 +2460,7 @@ impl OptionsUi {
     pub fn typing(&self) -> bool {
         self.resource_error.is_none()
             && match self.page() {
-                Page::Language => true,
+                Page::Language | Page::Account => true,
                 Page::Packs => self
                     .pack_screen
                     .as_ref()
@@ -2532,6 +2588,12 @@ impl OptionsUi {
             self.language_search.set_value("");
             self.center_language = true;
         }
+        if page == Page::Account {
+            // The name field starts from the effective name the game handed in.
+            let name = self.account_name.clone();
+            self.account_name_edit.set_value(&name);
+            self.account_name_edit.focused = false;
+        }
         if page == Page::Packs {
             self.pack_screen = None;
         }
@@ -2632,6 +2694,7 @@ impl OptionsUi {
             Page::SplitProfiles => "horizon.pages.split_profiles",
             Page::SplitSetup => "horizon.pages.split_setup",
             Page::Music => "horizon.pages.music",
+            Page::Account => "horizon.pages.account",
         }
     }
     fn scrollbar_x(&self, width: f32) -> f32 {
@@ -3518,6 +3581,18 @@ impl OptionsUi {
                 return events;
             }
         }
+        if !drag && self.page() == Page::Account {
+            let edit = &mut self.account_name_edit;
+            edit.focused = ui::hovered((x, y), edit.x, edit.y, edit.width, edit.height);
+            if edit.focused {
+                self.focus = Some(FocusId::Search);
+                self.focus_from_keyboard = false;
+                self.can_change_value = false;
+                edit.click(atlas, x, false, false);
+                self.relayout();
+                return events;
+            }
+        }
         if drag {
             if let Some(previous_y) = self.scrollbar_drag_y {
                 if let Some((_, thumb)) = ui::scrollbar_thumb(top, bottom, content, self.scroll) {
@@ -3685,6 +3760,16 @@ impl OptionsUi {
                         Act::HudEditor => events.push(Event::HudEditor),
                         Act::AccessibilityHelp => events.push(Event::AccessibilityHelp),
                         Act::Credits => events.push(Event::Credits),
+                        Act::AccountSaveName => {
+                            let name = self.account_name_edit.value.clone();
+                            events.push(Event::AccountSaveName(name));
+                        }
+                        Act::AccountSignIn => self.start_account_signin(),
+                        Act::AccountSignOut => {
+                            self.cancel_account_signin();
+                            self.account_signed_in = None;
+                            events.push(Event::AccountSignOut);
+                        }
                         Act::CopyAgentDetails => events.push(Event::CopyAgentDetails),
                         Act::ToggleRecording => events.push(Event::ToggleRecording),
                         Act::ExportRepro => events.push(Event::ExportRepro),
@@ -3721,6 +3806,105 @@ impl OptionsUi {
             _ => value,
         }
     }
+    /// Account: start the Microsoft sign-in on its own thread (the flow
+    /// blocks polling the token endpoint; the draw polls its updates). The
+    /// finished account lands in `account_result` for the game to apply.
+    fn start_account_signin(&mut self) {
+        self.start_account_signin_with(crate::auth_signin::client_id());
+    }
+
+    fn start_account_signin_with(&mut self, client_id: Option<String>) {
+        if self.account_signin.is_some() {
+            return;
+        }
+        let Some(client_id) = client_id else {
+            self.account_message = Some(tr("horizon.account.not_configured").plain());
+            self.relayout();
+            return;
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = cancel.clone();
+        std::thread::spawn(move || {
+            let update_tx = tx.clone();
+            let result = crate::auth_signin::sign_in(
+                &client_id,
+                &|| flag.load(std::sync::atomic::Ordering::Relaxed),
+                &|update| {
+                    let _ = update_tx.send(AccountMsg::Update(update));
+                },
+            );
+            let _ = tx.send(AccountMsg::Done(result));
+        });
+        self.account_signin = Some(AccountSignIn {
+            cancel,
+            rx,
+            code: None,
+            progress: tr("horizon.account.waiting").plain(),
+        });
+        self.account_message = None;
+        self.relayout();
+    }
+
+    /// Account: abandon a sign-in still in flight (its thread polls the
+    /// cancel flag between token polls and then ends quietly).
+    fn cancel_account_signin(&mut self) {
+        if let Some(signin) = self.account_signin.take() {
+            signin
+                .cancel
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// Account: drain the sign-in thread's updates into the page's state.
+    /// Called each draw; a finished sign-in is handed to the game.
+    fn poll_account_signin(&mut self) {
+        let Some(signin) = self.account_signin.as_mut() else {
+            return;
+        };
+        let mut changed = false;
+        let mut done = None;
+        loop {
+            match signin.rx.try_recv() {
+                Ok(AccountMsg::Update(crate::auth_signin::Update::Code { uri, user_code })) => {
+                    signin.code = Some((uri, user_code));
+                    signin.progress = tr("horizon.account.enter_code").plain();
+                    changed = true;
+                }
+                Ok(AccountMsg::Update(crate::auth_signin::Update::Progress(step))) => {
+                    signin.code = None;
+                    signin.progress = step.to_owned();
+                    changed = true;
+                }
+                Ok(AccountMsg::Done(result)) => {
+                    done = Some(result);
+                    break;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                // The thread ended without a word: treat as abandoned.
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    done = Some(Err("Sign-in ended unexpectedly.".into()));
+                    break;
+                }
+            }
+        }
+        if let Some(result) = done {
+            self.account_signin = None;
+            match result {
+                Ok(signed) => {
+                    self.account_signed_in = Some(signed.name.clone());
+                    self.account_name = signed.name.clone();
+                    self.account_result = Some(signed);
+                }
+                Err(why) => self.account_message = Some(why),
+            }
+            changed = true;
+        }
+        if changed {
+            self.relayout();
+        }
+    }
+
     pub fn release(&mut self) -> Vec<Event> {
         self.scrollbar_drag_y = None;
         if let Some(p) = &mut self.pack_screen {
@@ -4093,6 +4277,7 @@ impl OptionsUi {
         self.focus_from_keyboard = false;
         self.settings_search.focused = false;
         self.language_search.focused = false;
+        self.account_name_edit.focused = false;
         self.can_change_value = false;
         match page {
             Page::PackOptions => {
@@ -4115,6 +4300,9 @@ impl OptionsUi {
                     events.push(Event::Language(code));
                 }
             }
+            // Leaving the Account page abandons a sign-in still waiting in
+            // the browser; a finished one was already handed to the game.
+            Page::Account => self.cancel_account_signin(),
             Page::Mods => self.mods_screen = None,
             // Browse mods may have installed some: the list is made again.
             Page::ModBrowser => self.mods_screen = None,
@@ -4175,6 +4363,9 @@ impl OptionsUi {
             self.language_search.insert_text(text);
             self.scroll = 0.0;
             self.relayout();
+        } else if self.page() == Page::Account {
+            self.account_name_edit.insert_text(text);
+            self.relayout();
         } else if self.page() == Page::SplitProfiles {
             self.split_profiles.type_text(text);
         } else if self.page() == Page::ControllerRadialName {
@@ -4217,6 +4408,11 @@ impl OptionsUi {
                 self.scroll = 0.0;
             }
             // Select all, copy, paste and cut: the box's text is a layout input.
+            self.relayout();
+            return true;
+        }
+        if self.page() == Page::Account {
+            self.account_name_edit.shortcut(shortcut, clipboard);
             self.relayout();
             return true;
         }
@@ -4442,6 +4638,8 @@ impl OptionsUi {
             if key != K::Tab && key != K::ArrowDown {
                 let search = if self.page() == Page::Language {
                     &mut self.language_search
+                } else if self.page() == Page::Account {
+                    &mut self.account_name_edit
                 } else {
                     &mut self.settings_search
                 };
@@ -4468,6 +4666,16 @@ impl OptionsUi {
             }
             self.scroll = 0.0;
             self.relayout();
+        } else if self.page() == Page::Account && self.focus.is_none() {
+            if !self.account_name_edit.key(key, false, shift)
+                && let Some(t) = text
+            {
+                let typed: String = t.chars().filter(|c| !c.is_control()).collect();
+                if !typed.is_empty() {
+                    self.account_name_edit.insert_text(&typed);
+                }
+            }
+            self.relayout();
         } else if self.settings_search_active() && self.focus.is_none() {
             if !self.settings_search.key(key, false, shift)
                 && let Some(t) = text
@@ -4484,11 +4692,14 @@ impl OptionsUi {
         // Gather focusables on the current page
         let layout = self.built_layout(s, self.size.0, self.size.1);
         let (widgets, top, bottom, content) = layout.parts();
-        let has_search = (self.page() == Page::Language) || self.settings_search_active();
+        let has_search =
+            matches!(self.page(), Page::Language | Page::Account) || self.settings_search_active();
         let mut focusables: Vec<(FocusId, [f32; 4], bool)> = Vec::new();
         if has_search {
             let search = if self.page() == Page::Language {
                 &self.language_search
+            } else if self.page() == Page::Account {
+                &self.account_name_edit
             } else {
                 &self.settings_search
             };
@@ -4767,6 +4978,16 @@ impl OptionsUi {
                         Act::HudEditor => events.push(Event::HudEditor),
                         Act::AccessibilityHelp => events.push(Event::AccessibilityHelp),
                         Act::Credits => events.push(Event::Credits),
+                        Act::AccountSaveName => {
+                            let name = self.account_name_edit.value.clone();
+                            events.push(Event::AccountSaveName(name));
+                        }
+                        Act::AccountSignIn => self.start_account_signin(),
+                        Act::AccountSignOut => {
+                            self.cancel_account_signin();
+                            self.account_signed_in = None;
+                            events.push(Event::AccountSignOut);
+                        }
                         Act::CopyAgentDetails => events.push(Event::CopyAgentDetails),
                         Act::ToggleRecording => events.push(Event::ToggleRecording),
                         Act::ExportRepro => events.push(Event::ExportRepro),
@@ -4846,6 +5067,86 @@ mod tests {
         ui.settings_search.focused = false;
         ui.show(Page::Packs);
         assert!(!ui.typing(), "the pack screen's search is not open yet");
+    }
+
+    /// The Account page: the name field starts from the handed-in name,
+    /// typing replaces it, Save hands it to the game, and Sign out clears
+    /// the signed-in name with its event.
+    #[test]
+    fn the_account_page_saves_the_typed_name_and_signs_out() {
+        let mut s = Settings::default();
+        let mut ui = OptionsUi {
+            account_name: "Player00001".into(),
+            ..OptionsUi::default()
+        };
+        ui.show(Page::Account);
+        assert!(ui.typing(), "the name field takes the keys");
+        assert_eq!(ui.account_name_edit.value, "Player00001");
+        ui.account_name_edit.set_value("");
+        ui.type_text(&atlas(), "Alex_2");
+        assert_eq!(ui.account_name_edit.value, "Alex_2");
+        let click = |ui: &mut OptionsUi, s: &mut Settings, act: &Act| {
+            let (widgets, _, _, _) = ui.layout(s, 427.0, 240.0);
+            let wd = widgets
+                .iter()
+                .find(|wd| matches!(&wd.kind, WKind::Button { act: a, .. } if a == act))
+                .expect("the button is laid out");
+            let (x, y) = (wd.x + 2.0, wd.y + 2.0);
+            ui.click(s, &atlas(), x, y, (427.0, 240.0), [854, 480], false, false)
+        };
+        let events = click(&mut ui, &mut s, &Act::AccountSaveName);
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Event::AccountSaveName(n) if n == "Alex_2")),
+            "{events:?}"
+        );
+        ui.account_signed_in = Some("Notch".into());
+        let events = click(&mut ui, &mut s, &Act::AccountSignOut);
+        assert!(events.iter().any(|e| matches!(e, Event::AccountSignOut)));
+        assert_eq!(ui.account_signed_in, None);
+    }
+
+    /// The Account page's sign-in: without a client id it refuses before
+    /// any thread; a finished thread hands its account to the game.
+    #[test]
+    fn the_account_page_sign_in_refuses_unconfigured_and_hands_over() {
+        let mut ui = OptionsUi::default();
+        ui.start_account_signin_with(None);
+        assert!(ui.account_signin.is_none(), "no thread without a client id");
+        assert!(
+            ui.account_message.is_some(),
+            "the refusal is shown on the page"
+        );
+        // A thread that already finished: its updates drain into the page
+        // state and its account into `account_result`.
+        let (tx, rx) = std::sync::mpsc::channel();
+        ui.account_signin = Some(AccountSignIn {
+            cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            rx,
+            code: None,
+            progress: String::new(),
+        });
+        tx.send(AccountMsg::Update(crate::auth_signin::Update::Code {
+            uri: "https://www.microsoft.com/link".into(),
+            user_code: "ABCD-EFGH".into(),
+        }))
+        .unwrap();
+        tx.send(AccountMsg::Done(Ok(crate::auth_signin::SignedIn {
+            name: "Notch".into(),
+            uuid: "069a79f444e94726a5befcA90e38aaf5".into(),
+            xuid: None,
+            access_token: "access".into(),
+            refresh_token: "refresh".into(),
+        })))
+        .unwrap();
+        ui.poll_account_signin();
+        assert!(ui.account_signin.is_none());
+        assert_eq!(ui.account_signed_in.as_deref(), Some("Notch"));
+        assert_eq!(
+            ui.account_result.as_ref().map(|s| s.name.as_str()),
+            Some("Notch")
+        );
     }
 
     /// The page layout is made once per size and revision, not per frame,

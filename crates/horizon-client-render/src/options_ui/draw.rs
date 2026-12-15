@@ -21,6 +21,7 @@ fn button_id(page: Page, act: &Act) -> Option<&'static str> {
             Page::Horizon => "horizon-settings",
             Page::Mods => "mods",
             Page::Credits => "credits-attribution",
+            Page::Account => "account",
             _ => return None,
         }),
         (Page::Main, Act::None) if !horizon_extras() => Some("telemetry-data"),
@@ -332,6 +333,9 @@ impl OptionsUi {
         cursor: (f32, f32),
         layout: &OptionsLayout,
     ) -> FrameDraw {
+        // The Account page's sign-in thread reports between draws; draining
+        // it here makes its lines part of this frame's layout next time.
+        self.poll_account_signin();
         let (w, h) = (batch.width, batch.height);
         let page = self.page();
         let in_world = self.in_world;
@@ -566,6 +570,28 @@ impl OptionsUi {
                 );
             }
             self.language_search = search;
+        }
+        if self.page() == Page::Account {
+            let mut edit = self.account_name_edit.clone();
+            if self.focus == Some(FocusId::Search) {
+                edit.focused = true;
+            }
+            let hovered = edit.hovered_at(cursor);
+            edit.draw_hovered(batch, atlas, None, hovered);
+            crate::widgets::last_narratable(|n| n.order = -1);
+            if edit.value.is_empty() && !edit.focused {
+                batch.text_styled(
+                    atlas,
+                    &tr("horizon.account.name_hint")
+                        .with_color(text::GRAY)
+                        .italic(),
+                    edit.text_x(),
+                    edit.text_y(),
+                    u32::MAX,
+                    true,
+                );
+            }
+            self.account_name_edit = edit;
         }
         if matches!(
             self.page(),

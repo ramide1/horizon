@@ -163,6 +163,17 @@ impl Options {
                 .and_then(|()| std::env::set_current_dir(&dir))
                 .map_err(|e| format!("game folder {}: {e}", dir.display()))?;
         }
+        // The account signed in on the Account page and kept beside
+        // options.txt: renewed here, so a launcher-less start (the handheld
+        // ports) is signed in like the launcher's session file signs in.
+        // Best effort: any failure leaves the game offline with its kept name.
+        if o.is_client_start()
+            && !o.developer_single_player
+            && !o.prepare_caches
+            && horizon_client::auth::current().is_none()
+        {
+            renew_saved_account(&mut o);
+        }
         // Vanilla's quick play (Main, QuickPlay.joinSingleplayerWorld): only a
         // world that exists opens; else the title screen. --world also creates one.
         if let Some(world) = o.quick_play.take() {
@@ -430,6 +441,31 @@ impl Options {
         }
         o.validate_developer_single_player()?;
         Ok(Some(o))
+    }
+}
+
+/// Renew the saved Microsoft account (`auth_signin::SavedAccount`) into the
+/// current session, or say why not and leave the game offline. The renewed
+/// refresh token replaces the kept one.
+fn renew_saved_account(o: &mut Options) {
+    let dir = horizon_client::logging::player_dir();
+    let Some(saved) = horizon_client::auth_signin::SavedAccount::load(&dir) else {
+        return;
+    };
+    let Some(client_id) = horizon_client::auth_signin::client_id() else {
+        return;
+    };
+    match horizon_client::auth_signin::renew(&client_id, &saved.refresh_token) {
+        Ok(signed) => {
+            let renewed = horizon_client::auth_signin::SavedAccount::from_signed_in(&signed);
+            if let Err(e) = renewed.save(&dir) {
+                eprintln!("Horizon: could not keep the renewed Microsoft sign-in: {e}");
+            }
+            o.player_name = Some(signed.name.clone());
+            horizon_client::auth::set_current(signed.session());
+            horizon_client::auth::prepare_chat_keys(true);
+        }
+        Err(e) => eprintln!("Horizon: the saved Microsoft sign-in could not be renewed: {e}"),
     }
 }
 

@@ -266,10 +266,21 @@ impl Game<'_> {
         let minecart_improvements = self.minecart_improvements();
         // Restore fullbright when leaving another server.
         self.hold_fullbright();
+        // The Account page's handed-in state: who is playing, signed in or
+        // not, and whether a Microsoft sign-in can start at all.
+        let account_signed_in = horizon_client::auth::current().map(|s| s.name.clone());
+        let account_name = match &account_signed_in {
+            Some(name) => name.clone(),
+            None => self.options.player_name(),
+        };
+        let account_can_sign_in = horizon_client::auth_signin::client_id().is_some();
         let ui = &mut self.ui.options;
         ui.open_at(!from_title && self.title.is_none(), page);
         ui.minecart_improvements = minecart_improvements;
         ui.languages = lang::available(&[&self.pack.source]);
+        ui.account_name = account_name;
+        ui.account_signed_in = account_signed_in;
+        ui.account_can_sign_in = account_can_sign_in;
         self.refresh_pack_lists();
     }
     /// While the resource pack screen is open, `resourcepacks/` is looked at once a second
@@ -344,6 +355,17 @@ impl Game<'_> {
         self.ui
             .options
             .draw_contents(&self.settings, batch, &self.gui.atlas, self.cursor);
+        // The Account page's sign-in thread finished during that draw:
+        // keep the account and take its session now.
+        if let Some(signed) = self.ui.options.account_result.take() {
+            self.apply_account_sign_in(signed);
+        }
+        if self.ui.options.page() == Page::Account {
+            self.ui.options.account_can_sign_in =
+                horizon_client::auth_signin::client_id().is_some();
+            self.ui.options.account_signed_in =
+                horizon_client::auth::current().map(|s| s.name.clone());
+        }
         self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Foreground);
         self.ui
             .options
@@ -559,6 +581,35 @@ impl Game<'_> {
                 // The AI Agent page's repro buttons (game/runtime/repro.rs).
                 Event::ToggleRecording => self.toggle_recording_key(),
                 Event::ExportRepro => self.export_repro_key(),
+                // The Account page: keep the offline name (validated as the
+                // kept file reads it back), or forget the signed-in account.
+                Event::AccountSaveName(name) => {
+                    let dir = horizon_client::logging::player_dir();
+                    let ui = &mut self.ui.options;
+                    match horizon_client::offline_name::set_name(&dir, &name) {
+                        Ok(()) => {
+                            ui.account_name = name.clone();
+                            ui.account_message = Some(lang::get("horizon.account.name_saved"));
+                        }
+                        Err(_) => {
+                            ui.account_message = Some(lang::get("horizon.account.name_invalid"));
+                        }
+                    }
+                    if horizon_client::auth::current().is_none() {
+                        self.options.player_name = Some(name);
+                    }
+                }
+                Event::AccountSignOut => {
+                    let dir = horizon_client::logging::player_dir();
+                    horizon_client::auth_signin::SavedAccount::delete(&dir);
+                    horizon_client::auth::clear_current();
+                    self.options.player_name = None;
+                    let name = self.options.player_name();
+                    let ui = &mut self.ui.options;
+                    ui.account_name = name;
+                    ui.account_signed_in = None;
+                    ui.account_message = Some(lang::get("horizon.account.signed_out"));
+                }
                 // The Music page: the situations' tracks, and playing one now.
                 Event::ListMusicTracks => self.ui.options.music_groups = self.music_groups(),
                 Event::PlayMusicTrack(event, track) => self.play_music_track(&event, &track),
@@ -705,6 +756,22 @@ impl Game<'_> {
             }
         }
         Ok(())
+    }
+    /// The Account page's sign-in finished: keep its account for the next
+    /// start's renewal and take its session for this one.
+    fn apply_account_sign_in(&mut self, signed: horizon_client::auth_signin::SignedIn) {
+        let dir = horizon_client::logging::player_dir();
+        let saved = horizon_client::auth_signin::SavedAccount::from_signed_in(&signed);
+        if let Err(e) = saved.save(&dir) {
+            log::warn!("Horizon: could not keep the Microsoft sign-in: {e}");
+        }
+        self.options.player_name = Some(signed.name.clone());
+        horizon_client::auth::set_current(signed.session());
+        horizon_client::auth::prepare_chat_keys(true);
+        let ui = &mut self.ui.options;
+        ui.account_name = signed.name.clone();
+        ui.account_signed_in = Some(signed.name);
+        ui.account_message = Some(lang::get("horizon.account.signed_in"));
     }
     /// LanguageManager.setSelected + reload: translations, then re-wrap chat.
     pub(super) fn load_language(&mut self, code: &str) {

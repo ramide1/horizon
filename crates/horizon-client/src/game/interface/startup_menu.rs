@@ -584,6 +584,18 @@ impl Loading {
     }
 
     fn open_menu_options(&mut self, page: Page) {
+        // The Account page's handed-in state, as in the in-game options.
+        let account_signed_in = horizon_client::auth::current().map(|s| s.name.clone());
+        let account_name = match &account_signed_in {
+            Some(name) => name.clone(),
+            None => self.options.as_ref().map_or_else(
+                || horizon_client::offline_name::generate(0),
+                Options::player_name,
+            ),
+        };
+        self.menu.options.account_name = account_name;
+        self.menu.options.account_signed_in = account_signed_in;
+        self.menu.options.account_can_sign_in = horizon_client::auth_signin::client_id().is_some();
         self.menu.options.open_at(false, page);
         self.menu.options.languages = horizon_client::lang::available(&[
             &horizon_assets::resource_source::ResourceSource::directory(self.menu.root.clone()),
@@ -760,6 +772,45 @@ impl Loading {
                 // the link opens directly, as the menu's other links do.
                 Event::AccessibilityHelp => {
                     super::packs::open_uri(super::options::ACCESSIBILITY_HELP_LINK)
+                }
+                // The Account page, as in the in-game options: keep the
+                // offline name, or forget the signed-in account.
+                Event::AccountSaveName(name) => {
+                    let dir = horizon_client::logging::player_dir();
+                    match horizon_client::offline_name::set_name(&dir, &name) {
+                        Ok(()) => {
+                            if horizon_client::auth::current().is_none()
+                                && let Some(options) = &mut self.options
+                            {
+                                options.player_name = Some(name.clone());
+                            }
+                            let ui = &mut self.menu.options;
+                            ui.account_name = name;
+                            ui.account_message =
+                                Some(horizon_client::lang::get("horizon.account.name_saved"));
+                        }
+                        Err(_) => {
+                            self.menu.options.account_message =
+                                Some(horizon_client::lang::get("horizon.account.name_invalid"));
+                        }
+                    }
+                }
+                Event::AccountSignOut => {
+                    let dir = horizon_client::logging::player_dir();
+                    horizon_client::auth_signin::SavedAccount::delete(&dir);
+                    horizon_client::auth::clear_current();
+                    if let Some(options) = &mut self.options {
+                        options.player_name = None;
+                    }
+                    let name = self.options.as_ref().map_or_else(
+                        || horizon_client::offline_name::generate(0),
+                        Options::player_name,
+                    );
+                    let ui = &mut self.menu.options;
+                    ui.account_name = name;
+                    ui.account_signed_in = None;
+                    ui.account_message =
+                        Some(horizon_client::lang::get("horizon.account.signed_out"));
                 }
                 // Mods' settings pages open only in a running game.
                 // The HUD editor needs a world: its button is inactive here.
@@ -1428,6 +1479,30 @@ impl Loading {
             self.menu
                 .options
                 .draw_contents(&self.settings, batch, &gui.atlas, self.menu.cursor);
+            // The Account page's sign-in finished during that draw: keep
+            // the account and take its session, as in the game.
+            if let Some(signed) = self.menu.options.account_result.take() {
+                let dir = horizon_client::logging::player_dir();
+                let saved = horizon_client::auth_signin::SavedAccount::from_signed_in(&signed);
+                if let Err(e) = saved.save(&dir) {
+                    log::warn!("Horizon: could not keep the Microsoft sign-in: {e}");
+                }
+                if let Some(options) = &mut self.options {
+                    options.player_name = Some(signed.name.clone());
+                }
+                horizon_client::auth::set_current(signed.session());
+                horizon_client::auth::prepare_chat_keys(true);
+                let ui = &mut self.menu.options;
+                ui.account_name = signed.name.clone();
+                ui.account_signed_in = Some(signed.name);
+                ui.account_message = Some(horizon_client::lang::get("horizon.account.signed_in"));
+            }
+            if self.menu.options.page() == Page::Account {
+                self.menu.options.account_can_sign_in =
+                    horizon_client::auth_signin::client_id().is_some();
+                self.menu.options.account_signed_in =
+                    horizon_client::auth::current().map(|s| s.name.clone());
+            }
             self.menu
                 .options
                 .draw_overlays(batch, &gui.atlas, self.menu.cursor);

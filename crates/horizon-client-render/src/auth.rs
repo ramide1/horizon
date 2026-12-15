@@ -5,7 +5,7 @@
 //! process's memory: it is never logged, printed or written anywhere.
 use std::{
     path::Path,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex},
     time::{Duration, SystemTime},
 };
 
@@ -123,14 +123,20 @@ impl AuthSession {
     }
 }
 
-static CURRENT: OnceLock<Arc<AuthSession>> = OnceLock::new();
+static CURRENT: Mutex<Option<Arc<AuthSession>>> = Mutex::new(None);
 
-/// The account this game was started with (set once at start).
+/// The signed-in account, set at start from the launcher's session file (or
+/// renewed from the saved account), and replaced or cleared when the player
+/// signs in or out on the Account page.
 pub fn set_current(session: AuthSession) {
-    let _ = CURRENT.set(Arc::new(session));
+    *CURRENT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(session));
+}
+/// Forget the signed-in account (the Account page's sign-out).
+pub fn clear_current() {
+    *CURRENT.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 pub fn current() -> Option<Arc<AuthSession>> {
-    CURRENT.get().cloned()
+    CURRENT.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// The longest wait a `Retry-After` header may ask for: enough for the

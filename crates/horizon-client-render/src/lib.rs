@@ -7,6 +7,7 @@ pub mod assets;
 pub mod atlas_sources;
 pub mod audio;
 pub mod auth;
+pub mod auth_signin;
 pub mod autotune;
 pub mod ban_notice;
 mod better_grass;
