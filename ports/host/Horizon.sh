@@ -13,14 +13,13 @@
 #                        (auto-detected otherwise, see below)
 #   HORIZON_WIDTH / HORIZON_HEIGHT / HORIZON_RENDER_DISTANCE
 #                        passed through when set
-#   HORIZON_MSA_CLIENT_ID  your own Azure app id: enables the in-game
-#                        Microsoft sign-in (Options > Account). Builds
-#                        from source have none baked in by default, so
-#                        the button stays greyed ("not configured in
-#                        this build") until this is set at run time or
-#                        was set when compiling (option_env!). Register
-#                        your own app per docs/microsoft-account.md;
-#                        never reuse another launcher's client id.
+# Microsoft account (optional): pass a fresh session file minted on
+# this machine by the official launcher (`~/apps/horizon-launcher
+# account session <name>` prints its path) as a game arg:
+#   ports/host/Horizon.sh --session-file /path/to/session.json
+# It signs in for that launch only (read once, then deleted; the
+# token lasts ~24 h). There is no in-game Microsoft sign-in in source
+# builds; the Account page edits the offline name.
 #
 # Resources auto-detection, in order: $HORIZON_RESOURCES, assets.zip or
 # assets.squashfs in the game dir, the launcher's prepared folder
