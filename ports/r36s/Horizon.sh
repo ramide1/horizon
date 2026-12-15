@@ -239,11 +239,16 @@ fi
 
 # Run from the game directory: saves, options.txt and the generated
 # player name land in $GAMEDIR; logs/crash reports go to --home.
-# crusty_egl15compat: our client creates its GL context through EGL (wgpu
-# GL), not GLX like the LWJGL/SDL ports that use crusty_glx_gl4es. The
-# x11egl frontend got surfaces created but segfaulted on device (EGL
+# crusty_x11egl: our client creates its GL context through EGL (wgpu GL),
+# not GLX like the LWJGL/SDL ports that use crusty_glx_gl4es; the x11egl
+# frontend hooks EGL platform display/window-surface creation for X11.
+# With crusty_glx_gl4es the GL surface creation failed on device
+# ("Failed to create surface for any enabled backend", Launcherlog), and
+# crusty_egl15compat hooks no surface creation at all (same failure).
+# x11egl surfaces work, but the client segfaulted on device (EGL
 # BAD_CONTEXT while uploading textures at the title renderer rebuild,
-# exit 139 in the Launcherlog); egl15compat is the next candidate.
+# exit 139): starting the window at the panel's 720x720 (below) avoids
+# the 640x480 -> 720x720 surface recreation before that rebuild.
 # WAYLAND_DISPLAY is cleared for the app so winit takes the X11 path
 # (our build links x11rb, no libwayland). Graphics is pinned to OpenGL:
 # RK3326/Mali-G31 firmwares ship no Vulkan ICD, and probing Vulkan aborts
@@ -252,7 +257,7 @@ fi
 # WRAPPED_LIBRARY_PATH is the
 # westonwrap channel for our bundled libs (plain LD_LIBRARY_PATH in the
 # outer env would be replaced by crusty's own paths).
-$ESUDO env CRUSTY_SHOW_CURSOR=1 WRAPPED_LIBRARY_PATH="$GAMEDIR/libs" $weston_dir/westonwrap.sh headless noop kiosk crusty_egl15compat \
+$ESUDO env CRUSTY_SHOW_CURSOR=1 WRAPPED_LIBRARY_PATH="$GAMEDIR/libs" $weston_dir/westonwrap.sh headless noop kiosk crusty_x11egl \
   env WAYLAND_DISPLAY= HORIZON_GRAPHICS_API=opengl WGPU_BACKEND=gl \
       HORIZON_HOME="$GAMEDIR/home" \
       HORIZON_MSA_CLIENT_ID="${HORIZON_MSA_CLIENT_ID:-}" \
@@ -261,7 +266,7 @@ $ESUDO env CRUSTY_SHOW_CURSOR=1 WRAPPED_LIBRARY_PATH="$GAMEDIR/libs" $weston_dir
     --resources "$RESOURCES_PATH" \
     --game-dir "$GAMEDIR" \
     --home "$GAMEDIR/home" \
-    --width 640 --height 480 \
+    --width 720 --height 720 \
     --render-distance "${HORIZON_RENDER_DISTANCE:-6}" \
     "${SERVER_ARGS[@]}" "${NAME_ARGS[@]}" "${SESSION_ARGS[@]}" \
     --fullscreen
