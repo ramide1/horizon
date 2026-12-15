@@ -58,7 +58,7 @@ on first run and passes that folder with `--resources`. Replacing
 CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
 PKG_CONFIG_ALLOW_CROSS=1 \
   cargo build --release --locked --target aarch64-unknown-linux-gnu \
-    -p horizon-client --bin horizon-client
+    -p horizon-game --bin horizon-client
 
 # Package the PortMaster zip (sysroot = where the arm64 libs live):
 ports/r36s/package-portmaster.sh \

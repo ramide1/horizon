@@ -104,7 +104,7 @@ jobs:
           set -e
           DEBIAN_FRONTEND=noninteractive apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            bash python3 gcc-aarch64-linux-gnu g++-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            bash python3 build-essential gcc-aarch64-linux-gnu g++-aarch64-linux-gnu binutils-aarch64-linux-gnu \
             git nodejs ca-certificates curl pkg-config file zip unzip rclone rsync
           dpkg --add-architecture arm64
           DEBIAN_FRONTEND=noninteractive apt-get update
@@ -123,6 +123,10 @@ jobs:
           set -e
           curl -sSfL https://sh.rustup.rs | sh -s -- -y --default-toolchain "$RUST_VERSION" --profile minimal --target aarch64-unknown-linux-gnu
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          # GITHUB_PATH only affects LATER steps: without this export in the
+          # current step, `cargo --version` below dies "command not found"
+          # (seen on bolha run 22833, job PortMaster R36S).
+          export PATH="$HOME/.cargo/bin:$PATH"
           cargo --version
           rustc --version
       - name: Checkout
@@ -163,7 +167,7 @@ jobs:
         run: |
           set -e
           cargo build --release --locked --target aarch64-unknown-linux-gnu \
-            -p horizon-client --bin horizon-client
+            -p horizon-game --bin horizon-client
       - name: Verify ELF architecture
         run: |
           set -euo pipefail
