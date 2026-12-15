@@ -17,7 +17,9 @@
 # hand. The repo-root assets.zip path is excluded via .git/info/exclude.
 #
 # Usage:
-#   ports/r36s/create-assets-zip.sh [--input PATH | --assets-dir PATH | --jar PATH] [--output PATH]
+#   ports/r36s/create-assets-zip.sh [--input PATH | --assets-dir PATH | --jar PATH] [--output PATH] [--squashfs]
+# --squashfs writes a squashfs image instead of a zip (the launcher
+# mounts it read-only; no extraction on device). Needs mksquashfs.
 # With no flags it prompts interactively (reads from stdin, so piping
 # the answers in also works).
 set -euo pipefail
@@ -27,13 +29,14 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 DEFAULT_OUTPUT="$REPO_ROOT/assets.zip"
 MAKE_SCRIPT="$SCRIPT_DIR/make-assets-zip.sh"
 
-INPUT="" JAR_ARG="" OUTPUT=""
+INPUT="" JAR_ARG="" OUTPUT="" SQUASHFS=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --input|--assets-dir) INPUT="${2:?'--input needs a path'}"; shift 2 ;;
     --jar) JAR_ARG="${2:?'--jar needs a path'}"; shift 2 ;;
     --output) OUTPUT="${2:?'--output needs a path'}"; shift 2 ;;
+    --squashfs) SQUASHFS=1; shift ;;
     -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
     *) echo "::error::unknown argument: $1 (try --help)" >&2; exit 2 ;;
   esac
@@ -122,6 +125,10 @@ if [ "$MODE" = "store" ]; then
   [ -d "$ASSETS_DIR/indexes" ] && [ -d "$ASSETS_DIR/objects" ] || err "asset store incompleto en $ASSETS_DIR (faltan indexes/ u objects/)"
 fi
 
+if [ "$SQUASHFS" -eq 1 ] && [ -z "$OUTPUT" ]; then
+  DEFAULT_OUTPUT="$REPO_ROOT/assets.squashfs"
+fi
+
 if [ -z "$OUTPUT" ]; then
   ask "Destino del zip [$DEFAULT_OUTPUT]: "
   OUTPUT="$REPLY_ANSWER"
@@ -140,6 +147,19 @@ if [ -e "$OUTPUT" ]; then
 fi
 
 verify_zip() {
+  case "$OUTPUT" in
+    *.squashfs)
+      if command -v unsquashfs >/dev/null 2>&1; then
+        list="$(unsquashfs -l "$OUTPUT" 2>/dev/null)" || err "no se pudo listar $OUTPUT (¿squashfs corrupto?)"
+        printf '%s\n' "$list" | grep -q "registries.json" || err "assets.squashfs inválido: falta registries.json"
+        n_sounds="$(printf '%s\n' "$list" | grep -c "/sounds/" || true)"
+        echo "squashfs OK: registries.json presente, sounds: $n_sounds entradas"
+      else
+        echo "::warning::sin unsquashfs no puedo verificar el squashfs internamente" >&2
+      fi
+      return 0
+      ;;
+  esac
   python3 - "$OUTPUT" <<'PY'
 import sys, zipfile
 path = sys.argv[1]
@@ -155,8 +175,13 @@ PY
 }
 
 if [ "$MODE" = "prepared" ]; then
-  echo "Modo carpeta preparada: zipeando $INPUT ..." >&2
-  python3 - "$INPUT" "$OUTPUT" <<'PY'
+  if [ "$SQUASHFS" -eq 1 ]; then
+    command -v mksquashfs >/dev/null 2>&1 || err "mksquashfs not found: install squashfs-tools (pacman -S squashfs-tools / apt install squashfs-tools) or drop --squashfs"
+    echo "Modo carpeta preparada: creando squashfs desde $INPUT ..." >&2
+    mksquashfs "$INPUT" "$OUTPUT" -comp "${SQUASHFS_COMP:-xz}" -b 1048576 -noappend >/dev/null
+  else
+    echo "Modo carpeta preparada: zipeando $INPUT ..." >&2
+    python3 - "$INPUT" "$OUTPUT" <<'PY'
 import os, sys, zipfile
 src, out = sys.argv[1], sys.argv[2]
 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
@@ -166,6 +191,7 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
             full = os.path.join(base, name)
             z.write(full, os.path.relpath(full, src))
 PY
+  fi
 else
   WORK="$(mktemp -d "${TMPDIR:-/tmp}/horizon-assets-interactive.XXXXXX")"
   trap 'rm -rf "$WORK"' EXIT
@@ -197,6 +223,7 @@ else
   [ -n "$SERVER_JAR" ] || err "no encontré server jar; dejá uno en $REPO_ROOT/server-26.4.jar o usá make-assets-zip.sh --server-jar"
 
   DELEGATE_ARGS=(--assets-dir "$ASSETS_DIR" --server-jar "$SERVER_JAR" --output "$OUTPUT" --work-dir "$WORK/staging")
+  [ "$SQUASHFS" -eq 1 ] && DELEGATE_ARGS+=(--squashfs)
   [ -n "$JAR_PATH" ] && DELEGATE_ARGS+=(--jar "$JAR_PATH")
   [ -n "$VERSION_JSON" ] && DELEGATE_ARGS+=(--version-json "$VERSION_JSON")
   [ -n "$LIBRARIES_DIR" ] && DELEGATE_ARGS+=(--libraries-dir "$LIBRARIES_DIR")

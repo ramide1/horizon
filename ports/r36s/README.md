@@ -51,6 +51,16 @@ On the device, `Horizon.sh` extracts it to `horizon/.horizon-client/26.4/`
 on first run and passes that folder with `--resources`. Replacing
 `assets.zip` later has no effect until `.horizon-client/` is deleted.
 
+Prefer no extraction? Both generators accept `--squashfs` to write an
+`assets.squashfs` image instead (370 MB from the same inputs that make a
+401 MB zip expanding to 644 MB). The launcher loop-mounts it read-only at
+`.horizon-client/26.4/` and hands that mount to `--resources` — the game
+reads files straight out of the compressed image, so the SD only carries
+the single file. If the mount fails (kernel without squashfs/loop
+support), it falls back to extracting `assets.zip` when present. The
+engine itself only reads folders (`std::fs` everywhere), so the mount is
+what makes single-file loading work.
+
 ## Build and package locally
 
 ```sh
@@ -77,9 +87,10 @@ Release linking is RAM-hungry; bound jobs (`CARGO_BUILD_JOBS`) on small hosts.
 1. Install the port zip through PortMaster (copy it to the ports folder or
    use the PortMaster app). PortMaster fetches the `weston_pkg_0.2` runtime
    on demand (needs internet once).
-2. Copy your `assets.zip` (from `create-assets-zip.sh` or `make-assets-zip.sh`)
-   into the port's `horizon/` folder, next to `horizon-client`, unless it was
-   bundled.
+2. Copy your `assets.squashfs` (or `assets.zip`) into the port's `horizon/`
+   folder, next to `horizon-client`, unless it was bundled. The squashfs
+   image needs no first-run extraction; delete `horizon/.horizon-client/`
+   if switching between the two payloads.
 3. Launch “Minecraft: Java Edition (Horizon)” from the ports list. First
    launch extracts the assets (minutes on RK3326) — wait for it.
 
@@ -120,3 +131,7 @@ minecraftjava reference port. Without it, the game opens its title screen.
 - **Controllers**: menus need the `gptokeyb` layer; if your firmware's
   PortMaster lacks it, mouse look in inventory won't translate (in-world
   pad input is native and unaffected).
+- **Squashfs payload**: mounting `assets.squashfs` needs kernel squashfs +
+  loop support (present on ArkOS/JELOS/ROCKNIX kernels we know of). If the
+  mount fails the launcher falls back to extracting `assets.zip` when one
+  is present in the port folder.
