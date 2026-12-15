@@ -194,10 +194,10 @@ fi
 # Present mode Immediate (with the vsync off above), forced in
 # horizon-graphics.txt (beside options.txt) like the vsync above: the
 # GL backend here offers no Mailbox (falls back to Fifo, whose presents
-# stall headless), and Immediate presents fine but segfaulted under
-# crusty_x11egl at the title renderer rebuild (EGL BAD_CONTEXT after
-# the surface release/recreate, exit 139). The system mode below runs
-# the firmware's own EGL without crusty's surface hooks.
+# stall headless). Immediate segfaulted under crusty_x11egl at the title
+# renderer rebuild (EGL BAD_CONTEXT, exit 139) because the handed-over
+# surface was reconfigured; the client now leaves a reused surface
+# configured when the config is unchanged.
 GRAPHICS_FILE="$GAMEDIR/horizon-graphics.txt"
 if [ -f "$GRAPHICS_FILE" ]; then
   if grep -q '^presentMode:' "$GRAPHICS_FILE"; then
@@ -257,14 +257,11 @@ fi
 
 # Run from the game directory: saves, options.txt and the generated
 # player name land in $GAMEDIR; logs/crash reports go to --home.
-# system: our client creates its GL context through EGL (wgpu GL), not
-# GLX like the LWJGL/SDL ports that use crusty_glx_gl4es. Modes tried on
-# device: crusty_glx_gl4es and crusty_egl15compat never created a surface
-# ("Failed to create surface for any enabled backend"); crusty_x11egl
-# created surfaces and presented, but segfaulted (EGL BAD_CONTEXT) at
-# the title renderer rebuild's surface release/recreate (exit 139),
-# while its Fifo stalls presents headless. system runs westonwrap's
-# Xwayland with the firmware's own EGL and no crusty hooks.
+# crusty_x11egl: our client creates its GL context through EGL (wgpu GL),
+# not GLX like the LWJGL/SDL ports that use crusty_glx_gl4es. Modes tried on
+# device: crusty_glx_gl4es, crusty_egl15compat and system never created a
+# surface ("Failed to create surface for any enabled backend", exit 1);
+# crusty_x11egl is the only one that creates surfaces and presents.
 # WAYLAND_DISPLAY is cleared for the app so winit takes the X11 path
 # (our build links x11rb, no libwayland). Graphics is pinned to OpenGL:
 # RK3326/Mali-G31 firmwares ship no Vulkan ICD, and probing Vulkan aborts
@@ -273,7 +270,7 @@ fi
 # WRAPPED_LIBRARY_PATH is the
 # westonwrap channel for our bundled libs (plain LD_LIBRARY_PATH in the
 # outer env would be replaced by crusty's own paths).
-$ESUDO env CRUSTY_SHOW_CURSOR=1 WRAPPED_LIBRARY_PATH="$GAMEDIR/libs" $weston_dir/westonwrap.sh headless noop kiosk system \
+$ESUDO env CRUSTY_SHOW_CURSOR=1 WRAPPED_LIBRARY_PATH="$GAMEDIR/libs" $weston_dir/westonwrap.sh headless noop kiosk crusty_x11egl \
   env WAYLAND_DISPLAY= HORIZON_GRAPHICS_API=opengl WGPU_BACKEND=gl \
       HORIZON_HOME="$GAMEDIR/home" \
       HORIZON_MSA_CLIENT_ID="${HORIZON_MSA_CLIENT_ID:-}" \
