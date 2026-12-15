@@ -1,6 +1,9 @@
 //! In-process stack sampling of named threads: per-thread rings filled by a signal handler, nothing running while off.
 // On targets without a sampling handler the session cannot start, leaving the ring machinery unused.
-#![cfg_attr(not(any(target_arch = "x86_64", target_arch = "aarch64")), allow(dead_code))]
+#![cfg_attr(
+    not(any(target_arch = "x86_64", target_arch = "aarch64")),
+    allow(dead_code)
+)]
 
 use std::alloc::{Layout, alloc_zeroed, dealloc};
 use std::cell::{Cell, RefCell};

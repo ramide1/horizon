@@ -12287,8 +12287,7 @@ pub(crate) fn run_with(
     // a single-file (zip) root they get the extracted tables directory
     // (the ResourceRoot built later still opens the zip itself).
     let registrations_root: PathBuf = if vanilla_root.is_file() {
-        let archive =
-            horizon_assets::resource_source::ResourceSource::archive(&vanilla_root)?;
+        let archive = horizon_assets::resource_source::ResourceSource::archive(&vanilla_root)?;
         horizon_assets::resource_source::extracted_prepared_dir(
             &archive,
             &vanilla_root,
