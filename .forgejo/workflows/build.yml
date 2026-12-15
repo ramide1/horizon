@@ -187,6 +187,16 @@ jobs:
           else
             echo "::warning::ports/r36s/assets.zip not present; port ships without game assets (generate with ports/r36s/make-assets-zip.sh)"
           fi
+          # Bundle the Westonpack runtime as a fallback: some devices'
+          # HarbourMaster cannot fetch weston_pkg itself (unknown
+          # runtime), and the launcher must work regardless.
+          if curl -fsSL -o /tmp/weston_pkg_0.2.squashfs \
+               "https://github.com/PortsMaster/PortMaster-New/releases/download/2025-07-24_0745/weston_pkg_0.2.squashfs"; then
+            export WESTON_SQUASHFS=/tmp/weston_pkg_0.2.squashfs
+            echo "bundling weston_pkg_0.2.squashfs fallback runtime"
+          else
+            echo "::warning::westonpack download failed; port will rely on the device fetching the runtime"
+          fi
           # shellcheck disable=SC2086
           bash ports/r36s/package-portmaster.sh \
             target/aarch64-unknown-linux-gnu/release/horizon-client \
