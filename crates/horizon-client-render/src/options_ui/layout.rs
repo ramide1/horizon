@@ -152,6 +152,10 @@ impl OptionsUi {
                     // Vanilla's Telemetry Data and Credits slots: Horizon's
                     // settings and its mods, as a mod adds its button here.
                     // Credits & Attribution (WinScreen's credits) follows them.
+                    (
+                        "horizon.pages.open.account",
+                        (!self.split_guest).then_some(Page::Account),
+                    ),
                     ("horizon.pages.open.horizon_settings", Some(Page::Horizon)),
                     ("horizon.pages.open.mods", Some(Page::Mods)),
                     ("options.credits_and_attribution", Some(Page::Credits)),
@@ -231,6 +235,166 @@ impl OptionsUi {
                         kind: WKind::Text {
                             text: tr("horizon.plain.official"),
                             color: 0xFFA0A0A0,
+                            centered: true,
+                        },
+                        list: false,
+                        row: 0,
+                    });
+                }
+                out.push(done(h - 27.0));
+                top = 0.0;
+                bottom = 0.0;
+            }
+            Page::Account => {
+                // Horizon's own page: the offline player name and the
+                // Microsoft sign-in, for launches with no launcher. The
+                // name field itself is drawn with the search boxes (draw.rs);
+                // its rectangle is set here, where the layout is made.
+                out.push(Widget {
+                    x: 0.0,
+                    y: 12.0,
+                    w,
+                    h: 9.0,
+                    kind: WKind::Text {
+                        text: tr(Self::title(page)),
+                        color: u32::MAX,
+                        centered: true,
+                    },
+                    list: false,
+                    row: 0,
+                });
+                out.push(Widget {
+                    x: 0.0,
+                    y: 32.0,
+                    w,
+                    h: 9.0,
+                    kind: WKind::Text {
+                        text: tr("horizon.account.name"),
+                        color: 0xFFA0A0A0,
+                        centered: true,
+                    },
+                    list: false,
+                    row: 0,
+                });
+                self.account_name_edit.x = cx - 100.0;
+                self.account_name_edit.y = 44.0;
+                out.push(button(
+                    cx - 100.0,
+                    64.0,
+                    200.0,
+                    tr("horizon.account.save_name"),
+                    Act::AccountSaveName,
+                ));
+                let status = match &self.account_signed_in {
+                    Some(name) => {
+                        tr("horizon.account.signed_in_as").append(Text::literal(name.clone()))
+                    }
+                    None => tr("horizon.account.offline"),
+                };
+                out.push(Widget {
+                    x: 0.0,
+                    y: 88.0,
+                    w,
+                    h: 9.0,
+                    kind: WKind::Text {
+                        text: status,
+                        color: u32::MAX,
+                        centered: true,
+                    },
+                    list: false,
+                    row: 0,
+                });
+                let mut y = 104.0;
+                if self.account_signed_in.is_some() {
+                    out.push(button(
+                        cx - 100.0,
+                        y,
+                        200.0,
+                        tr("horizon.account.sign_out"),
+                        Act::AccountSignOut,
+                    ));
+                    y += 24.0;
+                } else if let Some(signin) = &self.account_signin {
+                    out.push(inactive(button(
+                        cx - 100.0,
+                        y,
+                        200.0,
+                        tr("horizon.account.signing_in"),
+                        Act::AccountSignIn,
+                    )));
+                    y += 24.0;
+                    out.push(Widget {
+                        x: 0.0,
+                        y,
+                        w,
+                        h: 9.0,
+                        kind: WKind::Text {
+                            text: Text::literal(signin.progress.clone()),
+                            color: 0xFFA0A0A0,
+                            centered: true,
+                        },
+                        list: false,
+                        row: 0,
+                    });
+                    y += 12.0;
+                    if let Some((uri, user_code)) = &signin.code {
+                        for line in [uri.clone(), user_code.clone()] {
+                            out.push(Widget {
+                                x: 0.0,
+                                y,
+                                w,
+                                h: 9.0,
+                                kind: WKind::Text {
+                                    text: Text::literal(line),
+                                    color: u32::MAX,
+                                    centered: true,
+                                },
+                                list: false,
+                                row: 0,
+                            });
+                            y += 12.0;
+                        }
+                    }
+                } else {
+                    let sign_in = button(
+                        cx - 100.0,
+                        y,
+                        200.0,
+                        tr("horizon.account.sign_in"),
+                        Act::AccountSignIn,
+                    );
+                    out.push(if self.account_can_sign_in {
+                        sign_in
+                    } else {
+                        inactive(sign_in)
+                    });
+                    y += 24.0;
+                    if !self.account_can_sign_in {
+                        out.push(Widget {
+                            x: 0.0,
+                            y,
+                            w,
+                            h: 9.0,
+                            kind: WKind::Text {
+                                text: tr("horizon.account.not_configured"),
+                                color: 0xFFA0A0A0,
+                                centered: true,
+                            },
+                            list: false,
+                            row: 0,
+                        });
+                        y += 12.0;
+                    }
+                }
+                if let Some(message) = &self.account_message {
+                    out.push(Widget {
+                        x: 0.0,
+                        y: y + 4.0,
+                        w,
+                        h: 9.0,
+                        kind: WKind::Text {
+                            text: Text::literal(message.clone()),
+                            color: rgba(255, 150, 150, 255),
                             centered: true,
                         },
                         list: false,
