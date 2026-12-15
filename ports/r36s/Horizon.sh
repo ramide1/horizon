@@ -255,6 +255,7 @@ fi
 $ESUDO env CRUSTY_SHOW_CURSOR=1 WRAPPED_LIBRARY_PATH="$GAMEDIR/libs" $weston_dir/westonwrap.sh headless noop kiosk crusty_x11egl \
   env WAYLAND_DISPLAY= HORIZON_GRAPHICS_API=opengl WGPU_BACKEND=gl \
       HORIZON_HOME="$GAMEDIR/home" \
+      HORIZON_MSA_CLIENT_ID="${HORIZON_MSA_CLIENT_ID:-}" \
       ${WGPU_BACKEND:+WGPU_BACKEND="$WGPU_BACKEND"} \
   ./horizon-client \
     --resources "$RESOURCES_PATH" \
