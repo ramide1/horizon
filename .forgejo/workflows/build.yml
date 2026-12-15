@@ -155,6 +155,13 @@ jobs:
           jobs=$(( cores / 3 )); [ "$jobs" -lt 2 ] && jobs=2
           echo "cargo parallelism: $jobs job(s) at a time (of $cores cores)"
           echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"
+          # The repo's .cargo/config.toml sets -Zthreads=8 for the parallel
+          # rustc frontend; on this small runner that plus codegen-units=1
+          # got rustc SIGKILLed (OOM) compiling horizon-world (run 22966).
+          # RUSTFLAGS replaces the config rustflags, and codegen-units=16
+          # (the profile.fast / low-RAM setting) cuts the per-crate peak.
+          echo "RUSTFLAGS=-Zthreads=2" >> "$GITHUB_ENV"
+          echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16" >> "$GITHUB_ENV"
       - name: Build client (aarch64 cross)
         env:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
