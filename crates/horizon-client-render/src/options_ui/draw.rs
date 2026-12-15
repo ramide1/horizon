@@ -333,9 +333,6 @@ impl OptionsUi {
         cursor: (f32, f32),
         layout: &OptionsLayout,
     ) -> FrameDraw {
-        // The Account page's sign-in thread reports between draws; draining
-        // it here makes its lines part of this frame's layout next time.
-        self.poll_account_signin();
         let (w, h) = (batch.width, batch.height);
         let page = self.page();
         let in_world = self.in_world;

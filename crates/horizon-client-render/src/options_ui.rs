@@ -1615,8 +1615,8 @@ pub enum Page {
     /// The built-in music tracks, by situation: play one, turn any off
     /// (vanilla's `minecraft:audio/background_music` pools).
     Music,
-    /// Horizon's own: the offline player name and the Microsoft sign-in
-    /// (`auth_signin`), for launches with no launcher handing over a session.
+    /// Horizon's own: the offline player name (a launcher session file
+    /// still signs the player in; see `auth`).
     Account,
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -1662,9 +1662,7 @@ pub(crate) enum Act {
     MusicTrackOn(String, bool),
     /// Account: keep the typed offline player name.
     AccountSaveName,
-    /// Account: start Microsoft sign-in (the flow runs on its own thread).
-    AccountSignIn,
-    /// Account: sign out of the Microsoft account.
+    /// Account: sign out of the launcher session, if any.
     AccountSignOut,
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -1864,21 +1862,6 @@ pub struct MusicGroup {
     /// The rows, in `sounds.json` order.
     pub tracks: Vec<MusicTrack>,
 }
-/// A Microsoft sign-in running on its own thread (`auth_signin::sign_in`):
-/// progress arrives on the channel and is polled each draw.
-struct AccountSignIn {
-    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    rx: std::sync::mpsc::Receiver<AccountMsg>,
-    /// The device code to show (verification address, code), until approval.
-    code: Option<(String, String)>,
-    /// The current step's label, or the waiting line before the code arrives.
-    progress: String,
-}
-enum AccountMsg {
-    Update(crate::auth_signin::Update),
-    Done(Result<crate::auth_signin::SignedIn, String>),
-}
-
 pub struct OptionsUi {
     frame_draw: Option<draw::FrameDraw>,
     pub stack: Vec<Page>,
@@ -1983,21 +1966,15 @@ pub struct OptionsUi {
     /// The Music page's groups (set by the game when it opens the page).
     pub music_groups: Vec<MusicGroup>,
     /// The Account page's handed-in state (the game sets these, like
-    /// `pad_glyphs`): the effective player name, the signed-in profile's
-    /// name, and whether a Microsoft client id is configured.
+    /// `pad_glyphs`): the effective player name and the signed-in
+    /// profile's name, if a launcher session signed the player in.
     pub account_name: String,
     pub account_signed_in: Option<String>,
-    pub account_can_sign_in: bool,
-    /// The Account page's result lines (signed in, name saved, refusals):
-    /// set by the game after it applies `account_result` / a name save.
+    /// The Account page's result lines (name saved, refusals, sign-out):
+    /// set by the game after it applies a name save or a sign-out.
     pub account_message: Option<String>,
-    /// A finished sign-in for the game to apply (keep the account, set the
-    /// session): taken after each draw.
-    pub account_result: Option<crate::auth_signin::SignedIn>,
     /// The Account page's player-name field.
     account_name_edit: ui::EditBox,
-    /// A Microsoft sign-in in flight, if any.
-    account_signin: Option<AccountSignIn>,
     /// Keyboard focus: the interactive target currently focused.
     focus: Option<FocusId>,
     /// The focus came from keyboard or pad navigation, so the mouse wheel steps it
@@ -2101,11 +2078,8 @@ impl Default for OptionsUi {
             music_groups: Vec::new(),
             account_name: String::new(),
             account_signed_in: None,
-            account_can_sign_in: false,
             account_message: None,
-            account_result: None,
             account_name_edit,
-            account_signin: None,
             focus: None,
             focus_from_keyboard: false,
             can_change_value: false,
@@ -3764,9 +3738,7 @@ impl OptionsUi {
                             let name = self.account_name_edit.value.clone();
                             events.push(Event::AccountSaveName(name));
                         }
-                        Act::AccountSignIn => self.start_account_signin(),
                         Act::AccountSignOut => {
-                            self.cancel_account_signin();
                             self.account_signed_in = None;
                             events.push(Event::AccountSignOut);
                         }
@@ -3806,105 +3778,6 @@ impl OptionsUi {
             _ => value,
         }
     }
-    /// Account: start the Microsoft sign-in on its own thread (the flow
-    /// blocks polling the token endpoint; the draw polls its updates). The
-    /// finished account lands in `account_result` for the game to apply.
-    fn start_account_signin(&mut self) {
-        self.start_account_signin_with(crate::auth_signin::client_id());
-    }
-
-    fn start_account_signin_with(&mut self, client_id: Option<String>) {
-        if self.account_signin.is_some() {
-            return;
-        }
-        let Some(client_id) = client_id else {
-            self.account_message = Some(tr("horizon.account.not_configured").plain());
-            self.relayout();
-            return;
-        };
-        let (tx, rx) = std::sync::mpsc::channel();
-        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let flag = cancel.clone();
-        std::thread::spawn(move || {
-            let update_tx = tx.clone();
-            let result = crate::auth_signin::sign_in(
-                &client_id,
-                &|| flag.load(std::sync::atomic::Ordering::Relaxed),
-                &|update| {
-                    let _ = update_tx.send(AccountMsg::Update(update));
-                },
-            );
-            let _ = tx.send(AccountMsg::Done(result));
-        });
-        self.account_signin = Some(AccountSignIn {
-            cancel,
-            rx,
-            code: None,
-            progress: tr("horizon.account.waiting").plain(),
-        });
-        self.account_message = None;
-        self.relayout();
-    }
-
-    /// Account: abandon a sign-in still in flight (its thread polls the
-    /// cancel flag between token polls and then ends quietly).
-    fn cancel_account_signin(&mut self) {
-        if let Some(signin) = self.account_signin.take() {
-            signin
-                .cancel
-                .store(true, std::sync::atomic::Ordering::Relaxed);
-        }
-    }
-
-    /// Account: drain the sign-in thread's updates into the page's state.
-    /// Called each draw; a finished sign-in is handed to the game.
-    fn poll_account_signin(&mut self) {
-        let Some(signin) = self.account_signin.as_mut() else {
-            return;
-        };
-        let mut changed = false;
-        let mut done = None;
-        loop {
-            match signin.rx.try_recv() {
-                Ok(AccountMsg::Update(crate::auth_signin::Update::Code { uri, user_code })) => {
-                    signin.code = Some((uri, user_code));
-                    signin.progress = tr("horizon.account.enter_code").plain();
-                    changed = true;
-                }
-                Ok(AccountMsg::Update(crate::auth_signin::Update::Progress(step))) => {
-                    signin.code = None;
-                    signin.progress = step.to_owned();
-                    changed = true;
-                }
-                Ok(AccountMsg::Done(result)) => {
-                    done = Some(result);
-                    break;
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                // The thread ended without a word: treat as abandoned.
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    done = Some(Err("Sign-in ended unexpectedly.".into()));
-                    break;
-                }
-            }
-        }
-        if let Some(result) = done {
-            self.account_signin = None;
-            match result {
-                Ok(signed) => {
-                    self.account_signed_in = Some(signed.name.clone());
-                    self.account_name = signed.name.clone();
-                    self.account_result = Some(signed);
-                }
-                Err(why) => self.account_message = Some(why),
-            }
-            changed = true;
-        }
-        if changed {
-            self.relayout();
-        }
-    }
-
     pub fn release(&mut self) -> Vec<Event> {
         self.scrollbar_drag_y = None;
         if let Some(p) = &mut self.pack_screen {
@@ -4300,9 +4173,6 @@ impl OptionsUi {
                     events.push(Event::Language(code));
                 }
             }
-            // Leaving the Account page abandons a sign-in still waiting in
-            // the browser; a finished one was already handed to the game.
-            Page::Account => self.cancel_account_signin(),
             Page::Mods => self.mods_screen = None,
             // Browse mods may have installed some: the list is made again.
             Page::ModBrowser => self.mods_screen = None,
@@ -4982,9 +4852,7 @@ impl OptionsUi {
                             let name = self.account_name_edit.value.clone();
                             events.push(Event::AccountSaveName(name));
                         }
-                        Act::AccountSignIn => self.start_account_signin(),
                         Act::AccountSignOut => {
-                            self.cancel_account_signin();
                             self.account_signed_in = None;
                             events.push(Event::AccountSignOut);
                         }
@@ -5105,48 +4973,6 @@ mod tests {
         let events = click(&mut ui, &mut s, &Act::AccountSignOut);
         assert!(events.iter().any(|e| matches!(e, Event::AccountSignOut)));
         assert_eq!(ui.account_signed_in, None);
-    }
-
-    /// The Account page's sign-in: without a client id it refuses before
-    /// any thread; a finished thread hands its account to the game.
-    #[test]
-    fn the_account_page_sign_in_refuses_unconfigured_and_hands_over() {
-        let mut ui = OptionsUi::default();
-        ui.start_account_signin_with(None);
-        assert!(ui.account_signin.is_none(), "no thread without a client id");
-        assert!(
-            ui.account_message.is_some(),
-            "the refusal is shown on the page"
-        );
-        // A thread that already finished: its updates drain into the page
-        // state and its account into `account_result`.
-        let (tx, rx) = std::sync::mpsc::channel();
-        ui.account_signin = Some(AccountSignIn {
-            cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            rx,
-            code: None,
-            progress: String::new(),
-        });
-        tx.send(AccountMsg::Update(crate::auth_signin::Update::Code {
-            uri: "https://www.microsoft.com/link".into(),
-            user_code: "ABCD-EFGH".into(),
-        }))
-        .unwrap();
-        tx.send(AccountMsg::Done(Ok(crate::auth_signin::SignedIn {
-            name: "Notch".into(),
-            uuid: "069a79f444e94726a5befcA90e38aaf5".into(),
-            xuid: None,
-            access_token: "access".into(),
-            refresh_token: "refresh".into(),
-        })))
-        .unwrap();
-        ui.poll_account_signin();
-        assert!(ui.account_signin.is_none());
-        assert_eq!(ui.account_signed_in.as_deref(), Some("Notch"));
-        assert_eq!(
-            ui.account_result.as_ref().map(|s| s.name.as_str()),
-            Some("Notch")
-        );
     }
 
     /// The page layout is made once per size and revision, not per frame,

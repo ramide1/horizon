@@ -595,7 +595,6 @@ impl Loading {
         };
         self.menu.options.account_name = account_name;
         self.menu.options.account_signed_in = account_signed_in;
-        self.menu.options.account_can_sign_in = horizon_client::auth_signin::client_id().is_some();
         self.menu.options.open_at(false, page);
         self.menu.options.languages = horizon_client::lang::available(&[
             &horizon_assets::resource_source::ResourceSource::directory(self.menu.root.clone()),
@@ -796,8 +795,6 @@ impl Loading {
                     }
                 }
                 Event::AccountSignOut => {
-                    let dir = horizon_client::logging::player_dir();
-                    horizon_client::auth_signin::SavedAccount::delete(&dir);
                     horizon_client::auth::clear_current();
                     if let Some(options) = &mut self.options {
                         options.player_name = None;
@@ -1479,27 +1476,7 @@ impl Loading {
             self.menu
                 .options
                 .draw_contents(&self.settings, batch, &gui.atlas, self.menu.cursor);
-            // The Account page's sign-in finished during that draw: keep
-            // the account and take its session, as in the game.
-            if let Some(signed) = self.menu.options.account_result.take() {
-                let dir = horizon_client::logging::player_dir();
-                let saved = horizon_client::auth_signin::SavedAccount::from_signed_in(&signed);
-                if let Err(e) = saved.save(&dir) {
-                    log::warn!("Horizon: could not keep the Microsoft sign-in: {e}");
-                }
-                if let Some(options) = &mut self.options {
-                    options.player_name = Some(signed.name.clone());
-                }
-                horizon_client::auth::set_current(signed.session());
-                horizon_client::auth::prepare_chat_keys(true);
-                let ui = &mut self.menu.options;
-                ui.account_name = signed.name.clone();
-                ui.account_signed_in = Some(signed.name);
-                ui.account_message = Some(horizon_client::lang::get("horizon.account.signed_in"));
-            }
             if self.menu.options.page() == Page::Account {
-                self.menu.options.account_can_sign_in =
-                    horizon_client::auth_signin::client_id().is_some();
                 self.menu.options.account_signed_in =
                     horizon_client::auth::current().map(|s| s.name.clone());
             }
