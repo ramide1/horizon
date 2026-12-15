@@ -198,13 +198,13 @@ fi
 # in horizon-graphics.txt (beside options.txt) like the vsync above.
 GRAPHICS_FILE="$GAMEDIR/horizon-graphics.txt"
 if [ -f "$GRAPHICS_FILE" ]; then
-  if grep -q '^presentMode=' "$GRAPHICS_FILE"; then
-    sed -i 's/^presentMode=.*/presentMode=mailbox/' "$GRAPHICS_FILE"
+  if grep -q '^presentMode:' "$GRAPHICS_FILE"; then
+    sed -i 's/^presentMode:.*/presentMode:mailbox/' "$GRAPHICS_FILE"
   else
-    printf 'presentMode=mailbox\n' >> "$GRAPHICS_FILE"
+    printf 'presentMode:mailbox\n' >> "$GRAPHICS_FILE"
   fi
 else
-  printf 'presentMode=mailbox\n' > "$GRAPHICS_FILE"
+  printf 'presentMode:mailbox\n' > "$GRAPHICS_FILE"
 fi
 
 # Keyboard/mouse translation for inventory and menus (the gamepad itself
