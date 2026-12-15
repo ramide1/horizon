@@ -1,8 +1,8 @@
 //! Unwinds a copied stack with the loaded objects' `.eh_frame` tables (framehop); runs on the draining thread only.
 
-use std::ffi::{CStr, c_int, c_void};
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 use std::collections::HashSet;
+use std::ffi::{CStr, c_int, c_void};
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 use std::fs::File;
 use std::ops::Range;
@@ -72,7 +72,9 @@ unsafe extern "C" fn collect(
     };
     let loads = phdrs.iter().filter(|p| p.p_type == libc::PT_LOAD);
     let lo = loads.clone().map(|p| u64::from(p.p_vaddr)).min();
-    let hi = loads.map(|p| u64::from(p.p_vaddr) + u64::from(p.p_memsz)).max();
+    let hi = loads
+        .map(|p| u64::from(p.p_vaddr) + u64::from(p.p_memsz))
+        .max();
     let base = info.dlpi_addr as u64;
     if let (Some(lo), Some(hi)) = (lo, hi) {
         out.push(Loaded {
