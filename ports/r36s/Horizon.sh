@@ -195,9 +195,12 @@ fi
 # horizon-graphics.txt (beside options.txt) like the vsync above: the
 # GL backend here offers no Mailbox (falls back to Fifo, whose presents
 # stall headless). Immediate segfaulted under crusty_x11egl at the title
-# renderer rebuild (EGL BAD_CONTEXT, exit 139) because the handed-over
-# surface was reconfigured; the client now leaves a reused surface
-# configured when the config is unchanged.
+# renderer rebuild (EGL BAD_CONTEXT, exit 139) even with the client's
+# skip-reconfigure-on-handover in place: the first frame is always
+# submitted on the window thread, and the crash is the first present
+# from Horizon's submit thread (the title frame of the rebuilt
+# renderer) — crusty's EGL/SDL swap is main-thread affine. Hence
+# HORIZON_SUBMIT_THREAD=0 below (override in horizon.env to test).
 GRAPHICS_FILE="$GAMEDIR/horizon-graphics.txt"
 if [ -f "$GRAPHICS_FILE" ]; then
   if grep -q '^presentMode:' "$GRAPHICS_FILE"; then
@@ -273,6 +276,7 @@ fi
 $ESUDO env CRUSTY_SHOW_CURSOR=1 WRAPPED_LIBRARY_PATH="$GAMEDIR/libs" $weston_dir/westonwrap.sh headless noop kiosk crusty_x11egl \
   env WAYLAND_DISPLAY= HORIZON_GRAPHICS_API=opengl WGPU_BACKEND=gl \
       HORIZON_HOME="$GAMEDIR/home" \
+      HORIZON_SUBMIT_THREAD="${HORIZON_SUBMIT_THREAD:-0}" \
       ${WGPU_BACKEND:+WGPU_BACKEND="$WGPU_BACKEND"} \
   ./horizon-client \
     --resources "$RESOURCES_PATH" \

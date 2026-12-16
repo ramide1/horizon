@@ -127,6 +127,7 @@ Optional `horizon.env` next to `Horizon.sh` (sourced before launch):
 ```sh
 HORIZON_RENDER_DISTANCE=4   # default 6; lower on 1 GB devices
 # WGPU_BACKEND=gl           # unset = Vulkan first, GL fallback; force gl/vulkan here
+# HORIZON_SUBMIT_THREAD=1   # the launcher forces 0 (crusty only presents on the window thread)
 ```
 
 To quick-join a multiplayer server on launch, put its address (`host` or
