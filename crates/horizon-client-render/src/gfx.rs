@@ -4040,6 +4040,9 @@ impl Renderer {
                 *slot = true;
             }
         }
+        if previous.is_some() {
+            log::info!("Horizon renderer: rebuild stage: sprite animator");
+        }
         let material_animations = material_animate::MaterialAnimations::new(animations);
         let animations = animate::SpriteAnimator::new(
             &device,
@@ -4056,6 +4059,9 @@ impl Renderer {
             if !*slot && animations.layer_has_opaque_alpha(layer as u32) {
                 *slot = true;
             }
+        }
+        if previous.is_some() {
+            log::info!("Horizon renderer: rebuild stage: sprite animator done");
         }
         let active_layer_words = animations.active_layer_words();
         let sprite_unused = device
@@ -4280,6 +4286,9 @@ impl Renderer {
             glint_armor_pixels,
         );
         let glint_armor_view = glint_armor_texture.create_view(&Default::default());
+        if previous.is_some() {
+            log::info!("Horizon renderer: rebuild stage: hud renderer");
+        }
         let mut hud = HudRenderer::new(
             &device,
             overlay_format,
@@ -4316,6 +4325,9 @@ impl Renderer {
                     },
                 )],
             });
+        if previous.is_some() {
+            log::info!("Horizon renderer: rebuild stage: weather");
+        }
         let weather = weather::Weather::new(
             &device,
             (frame_format, linear_light),
