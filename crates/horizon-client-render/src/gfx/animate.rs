@@ -191,7 +191,14 @@ impl SpriteAnimator {
         let mut opaque_alpha_layers: Vec<u32> = Vec::new();
         let total_limit = u64::from(crate::hud::MAX_ATLAS_SIZE).pow(2) * 4;
         let mut used_bytes: u64 = 0;
-        for animation in animations {
+        for (index, animation) in animations.iter().enumerate() {
+            if index % 25 == 0 {
+                log::info!(
+                    "Horizon: animated sprite {index}/{} (layer {})",
+                    animations.len(),
+                    animation.layer
+                );
+            }
             // Charged before anything is built: the frames at the chains' edge, and their mips,
             // against both the single-buffer limit and the cross-layer total budget.
             let edge = chain_edge(settings, animation.layer, size);
@@ -585,6 +592,7 @@ fn pipeline(device: &wgpu::Device) -> Option<(wgpu::ComputePipeline, wgpu::BindG
         label: Some("Animated sprites"),
         source: wgpu::ShaderSource::Wgsl(include_str!("animate.wgsl").into()),
     });
+    log::info!("Horizon: creating the animated sprites compute pipeline");
     let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some("Animated sprites"),
         layout: None,
