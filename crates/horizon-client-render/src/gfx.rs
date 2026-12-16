@@ -3576,6 +3576,9 @@ impl Renderer {
             bind_group_layouts: &[Some(&bindings)],
             ..Default::default()
         });
+        if previous.is_some() {
+            log::info!("Horizon renderer: rebuild stage: terrain pipelines");
+        }
         let fluid_pipeline = fluid::pipeline(
             &device,
             Some(&layout),
@@ -3945,6 +3948,9 @@ impl Renderer {
         );
         let sky_base_after_solid =
             sky_depth_equal("Sky base (after solid)", "vs_sky", "fs_sky_base", &[], None);
+        if previous.is_some() {
+            log::info!("Horizon renderer: rebuild stage: sky pipelines");
+        }
         let sunrise_pipeline = pipeline(
             "Sunrise fan",
             "vs_sunrise",
@@ -4167,6 +4173,9 @@ impl Renderer {
                     })
                     .collect()
             });
+        if previous.is_some() {
+            log::info!("Horizon renderer: rebuild stage: sprite textures upload");
+        }
         let sprite_textures: Vec<wgpu::Texture> = prepared
             .sprites
             .into_iter()
@@ -4204,6 +4213,9 @@ impl Renderer {
                 )
             })
             .collect();
+        if previous.is_some() {
+            log::info!("Horizon renderer: rebuild stage: sprite textures uploaded");
+        }
         let mut sprite_has_opaque_alpha = prepared.sprite_has_opaque_alpha;
         for anim in animations {
             if let Some(slot) = sprite_has_opaque_alpha.get_mut(anim.layer as usize)
@@ -4973,6 +4985,9 @@ impl Renderer {
             write_mask: wgpu::ColorWrites::ALL,
         });
         }
+        if previous.is_some() {
+            log::info!("Horizon renderer: rebuild stage: feature pipelines");
+        }
         // Attribute 7: 6 is the entity vertex buffer's glint UV.
         let lightning_attributes = wgpu::vertex_attr_array![7=>Float32x3];
         let lightning_vertex = [
@@ -5652,6 +5667,9 @@ impl Renderer {
         );
         let panorama = panorama::Panorama::new(&device, frame_format, panorama_faces);
         drop(pipelines_step);
+        if previous.is_some() {
+            log::info!("Horizon renderer: rebuild stage: construction done");
+        }
         reuse.finish(generation);
         if previous.is_some() {
             log::info!(
