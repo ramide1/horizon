@@ -4297,8 +4297,14 @@ impl Renderer {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        if previous.is_some() {
+            log::info!("Horizon renderer: rebuild stage: emission stats");
+        }
         let emission_stats =
             hdr_stats::EmissionStats::new(&device, split, sprite_textures.len() as u32);
+        if previous.is_some() {
+            log::info!("Horizon renderer: rebuild stage: terrain groups");
+        }
         let group = terrain_group(
             &device,
             "Horizon terrain resources",
@@ -4356,6 +4362,9 @@ impl Renderer {
             &lightmap_sampler,
             &emission_stats.view,
         );
+        if previous.is_some() {
+            log::info!("Horizon renderer: rebuild stage: quad indices");
+        }
         let index_quads = 1 << 16;
         let indices = Self::quad_indices(&device, index_quads)
             .ok_or("the graphics device did not take the terrain's index buffer")?;
@@ -4399,6 +4408,9 @@ impl Renderer {
             // STORAGE_BINDING: animated HUD/item/entity sprites update on the GPU (hud/animate.wgsl).
             atlas_usage |= wgpu::TextureUsages::STORAGE_BINDING;
         }
+        if previous.is_some() {
+            log::info!("Horizon renderer: rebuild stage: atlas upload");
+        }
         let atlas = upload::create_texture_with_data(
             &device,
             &queue,
@@ -4419,6 +4431,9 @@ impl Renderer {
             },
             atlas_pixels,
         );
+        if previous.is_some() {
+            log::info!("Horizon renderer: rebuild stage: atlas uploaded");
+        }
         let atlas_view = atlas.create_view(&Default::default());
         // vanilla's `GlintSampler`: enchanted_glint_item as its own texture,
         // repeated per pixel (`clamp: false`), linear without mipmaps
@@ -4466,6 +4481,9 @@ impl Renderer {
             } else {
                 (FALLBACK_TEXEL, 1, 1)
             };
+        if previous.is_some() {
+            log::info!("Horizon renderer: rebuild stage: glint armor upload");
+        }
         let glint_armor_texture = device.create_texture_with_data(
             &queue,
             &wgpu::TextureDescriptor {
