@@ -3378,6 +3378,9 @@ impl Renderer {
             bind_group_layouts: &[Some(&bindings)],
             ..Default::default()
         });
+        if previous.is_some() {
+            log::info!("Horizon renderer: rebuild stage: terrain pipelines");
+        }
         let fluid_pipeline = fluid::pipeline(
             &device,
             Some(&layout),
@@ -3676,6 +3679,9 @@ impl Renderer {
             false,
             None,
         );
+        if previous.is_some() {
+            log::info!("Horizon renderer: rebuild stage: sky pipelines");
+        }
         // Depth-equal (`z == 0.0` in reversed-Z) sky pipelines for drawing after
         // solid terrain: only pixels left untouched at the cleared far plane run
         // the sky fragment shaders.
@@ -3983,6 +3989,9 @@ impl Renderer {
                     })
                     .collect()
             });
+        if previous.is_some() {
+            log::info!("Horizon renderer: rebuild stage: sprite textures upload");
+        }
         let sprite_textures: Vec<wgpu::Texture> = prepared
             .sprites
             .into_iter()
@@ -4019,6 +4028,9 @@ impl Renderer {
                 )
             })
             .collect();
+        if previous.is_some() {
+            log::info!("Horizon renderer: rebuild stage: sprite textures uploaded");
+        }
         let mut sprite_has_opaque_alpha = prepared.sprite_has_opaque_alpha;
         for anim in animations {
             if let Some(slot) = sprite_has_opaque_alpha.get_mut(anim.layer as usize)
@@ -4539,6 +4551,9 @@ impl Renderer {
                 write_mask: wgpu::ColorWrites::ALL,
             })
         };
+        if previous.is_some() {
+            log::info!("Horizon renderer: rebuild stage: feature pipelines");
+        }
         // RenderPipelines.WATER_MASK: the boat's water patch writes depth only.
         let water_mask_pipeline = entity_pipeline_with(EntityPipelineOptions {
             label: "Water mask",
@@ -5444,6 +5459,9 @@ impl Renderer {
         );
         let panorama = panorama::Panorama::new(&device, frame_format, panorama_faces);
         drop(pipelines_step);
+        if previous.is_some() {
+            log::info!("Horizon renderer: rebuild stage: construction done");
+        }
         reuse.finish(generation);
         if previous.is_some() {
             log::info!(

@@ -171,7 +171,7 @@ fi
 mkdir -p "$(dirname "$OUT_ZIP")"
 OUT_ABS="$(cd "$(dirname "$OUT_ZIP")" && pwd)/$(basename "$OUT_ZIP")"
 if command -v zip >/dev/null 2>&1; then
-  (cd "$STAGE" && zip -qr "$OUT_ABS" Horizon.sh horizon)
+  (cd "$STAGE" && zip -qr "$OUT_ABS" Horizon.sh port.json horizon)
 else
   python3 - "$STAGE" "$OUT_ABS" <<'PY'
 import os, sys, zipfile
