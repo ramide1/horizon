@@ -359,14 +359,13 @@ impl Loading {
         let gui = self.gui.take().ok_or("missing menu bundle")?;
         let window = self.window.clone().ok_or("window closed")?;
         // Keep the loader's device and swap in the real textures in one step. The loading
-        // screen draws no frame after this: its atlas texture is freed before the world
-        // renderer uploads its own, so a phone never holds both (#15608).
+        // screen draws no frame after this. Its atlas texture is NOT freed first: the
+        // world renderer reuses it (same atlas revision) instead of allocating and
+        // uploading a second 80 MiB copy, which wedges memory-tight devices; the
+        // previous renderer drops its share once the world renderer holds its own.
         let mut previous = self.renderer.take();
         if let Some(renderer) = &mut previous {
             renderer.release_surface();
-            if let Some(atlas) = &renderer.hud.atlas_texture {
-                atlas.destroy();
-            }
         }
         let renderer_at = Instant::now();
         let renderer = startup::time("renderer.world", || {

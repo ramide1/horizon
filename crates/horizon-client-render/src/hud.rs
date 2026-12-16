@@ -3971,6 +3971,11 @@ pub struct HudRenderer {
     pub sprite_animations: Vec<(Rect, crate::sprites::SpriteAnimation, (usize, usize, u32))>,
     /// The shared atlas texture, for run-time glyph uploads.
     pub atlas_texture: Option<wgpu::Texture>,
+    /// Revision of the `HudAtlas` the texture was uploaded from (0: none
+    /// tracked): a successor renderer on the same device reuses the
+    /// texture when it draws the same revision instead of uploading the
+    /// atlas (4096x5120 on the default pack) again.
+    pub atlas_revision: u64,
     pipeline: Pipeline,
     picture_pipeline: Pipeline,
     /// `RenderPipelines.CROSSHAIR`.
@@ -4285,6 +4290,7 @@ impl HudRenderer {
         Ok(Self {
             pictures: HashMap::new(),
             atlas_texture: None,
+            atlas_revision: 0,
             sprite_animations: Vec::new(),
             pipeline,
             picture_pipeline,

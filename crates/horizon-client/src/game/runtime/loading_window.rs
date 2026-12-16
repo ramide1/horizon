@@ -62,7 +62,7 @@ pub(super) fn build_renderer(
         assets.texture_layers,
         &assets.sprite_mips,
         &assets.animations,
-        (&atlas_pixels, atlas.width, atlas.height),
+        (&atlas_pixels, atlas.width, atlas.height, atlas.revision),
         (&atlas.glint.0, atlas.glint.1, atlas.glint.2),
         (
             &atlas.glint_armor.0,
@@ -165,9 +165,10 @@ pub(super) fn loading_renderer(
         .cloned()
         .unwrap_or_else(|| Arc::new(horizon_client::gfx::panorama::Faces::colour([0; 4])));
     // `pixels()`: the loading screen keeps them compressed once its renderer has them.
-    let (pixels, width, height) = atlas.map_or((EMPTY_HUD.as_slice().into(), 1, 1), |a| {
-        (a.pixels(), a.width, a.height)
-    });
+    let (pixels, width, height, revision) =
+        atlas.map_or((EMPTY_HUD.as_slice().into(), 1, 1, 0), |a| {
+            (a.pixels(), a.width, a.height, a.revision)
+        });
     let (glint_pixels, glint_width, glint_height) = atlas
         .map_or((EMPTY_GLINT.as_slice(), 1, 1), |a| {
             (a.glint.0.as_slice(), a.glint.1, a.glint.2)
@@ -187,7 +188,7 @@ pub(super) fn loading_renderer(
         1,
         &[],
         &[],
-        (&pixels, width, height),
+        (&pixels, width, height, revision),
         (glint_pixels, glint_width, glint_height),
         (glint_pixels, glint_width, glint_height),
         (&FORCEFIELD[..], 1),

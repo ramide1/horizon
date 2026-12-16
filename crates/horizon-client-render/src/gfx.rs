@@ -3136,7 +3136,7 @@ impl Renderer {
         layers: u32,
         sprite_mips: &[crate::mipmap::Settings],
         animations: &[SpriteAnimation],
-        hud_atlas: (&[u8], u32, u32),
+        hud_atlas: (&[u8], u32, u32, u64),
         glint: (&[u8], u32, u32),
         glint_armor: (&[u8], u32, u32),
         forcefield: (&[u8], u32),
@@ -4209,7 +4209,7 @@ impl Renderer {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let (atlas_pixels, atlas_width, atlas_height) = hud_atlas;
+        let (atlas_pixels, atlas_width, atlas_height, atlas_revision) = hud_atlas;
         let limit = device.limits().max_texture_dimension_2d;
         if atlas_width.max(atlas_height) > limit {
             return Err(format!(
@@ -4220,28 +4220,41 @@ impl Renderer {
         if previous.is_some() {
             log::info!("Horizon renderer: rebuild stage: atlas upload");
         }
-        let atlas = upload::create_texture_with_data(
-            &device,
-            &queue,
-            &wgpu::TextureDescriptor {
-                label: Some("Shared atlas"),
-                size: wgpu::Extent3d {
-                    width: atlas_width,
-                    height: atlas_height,
-                    depth_or_array_layers: 1,
+        // The previous renderer on this device uploaded this same atlas
+        // revision already (the loading screen's, for the world build):
+        // reuse its texture — re-uploading 80 MiB and allocating a second
+        // copy wedges memory-tight devices (the R36S froze here, in the
+        // driver, for minutes). Run-time glyphs are written into the
+        // texture either way, so reuse changes nothing drawn.
+        let atlas = match previous
+            .filter(|p| atlas_revision != 0 && p.hud.atlas_revision == atlas_revision)
+            .and_then(|p| p.hud.atlas_texture.as_ref())
+            .filter(|t| t.width() == atlas_width && t.height() == atlas_height)
+        {
+            Some(texture) => texture.clone(),
+            None => upload::create_texture_with_data(
+                &device,
+                &queue,
+                &wgpu::TextureDescriptor {
+                    label: Some("Shared atlas"),
+                    size: wgpu::Extent3d {
+                        width: atlas_width,
+                        height: atlas_height,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    // COPY_SRC: a shader pack's weather copies the rain and snow sprites out.
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::COPY_DST
+                        | wgpu::TextureUsages::COPY_SRC,
+                    view_formats: &[],
                 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                // COPY_SRC: a shader pack's weather copies the rain and snow sprites out.
-                usage: wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::COPY_DST
-                    | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
-            },
-            atlas_pixels,
-        );
+                atlas_pixels,
+            ),
+        };
         if previous.is_some() {
             log::info!("Horizon renderer: rebuild stage: atlas uploaded");
         }
@@ -4317,6 +4330,7 @@ impl Renderer {
             hud_coverage,
         )?;
         hud.atlas_texture = Some(atlas.clone());
+        hud.atlas_revision = atlas_revision;
         let entity_step = crate::spans::startup::step("renderer.entity_pipelines");
         let entity_shader = kept.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Horizon entities"),
