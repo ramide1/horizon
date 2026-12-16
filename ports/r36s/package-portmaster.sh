@@ -45,6 +45,12 @@ chmod +x "$STAGE/horizon/horizon-client"
 # PortMaster-facing files.
 cp "$SCRIPT_DIR/Horizon.sh" "$STAGE/Horizon.sh"
 chmod +x "$STAGE/Horizon.sh"
+# The manifest also at the zip root, next to the script: PortMaster looks
+# for port.json as a sibling of the .sh (as in every library port), and
+# without it the games list falls back to the script name ("Horizon"
+# instead of the title). The copy inside horizon/ stays for the
+# frontend entry that reads gameinfo.xml/cover from there.
+cp "$SCRIPT_DIR/horizon/port.json" "$STAGE/port.json"
 cp "$SCRIPT_DIR/horizon/port.json" \
    "$SCRIPT_DIR/horizon/gameinfo.xml" \
    "$SCRIPT_DIR/horizon/cover.png" \
