@@ -364,6 +364,13 @@ impl Uploads {
 
 /// About how much one band stages; a large upload holds at most about two.
 const BAND: usize = 8 << 20;
+/// Uploads up to this size skip banding (one staging buffer, one submit):
+/// the banded path's empty submits and fence waits between bands wedged
+/// the world renderer's atlas upload on the R36S's crusty/Mali stack
+/// (title screen frozen forever after "atlas upload", while every
+/// direct-path upload — the sprite arrays — went through). Banding is
+/// only a memory bound for very large uploads.
+const DIRECT_MAX: usize = 64 << 20;
 
 /// `device.create_texture_with_data(queue, desc, LayerMajor, data)`, staged a
 /// band at a time: each band is submitted, and the one before waited for, so
@@ -386,7 +393,7 @@ fn create_banded(
 ) -> wgpu::Texture {
     use wgpu::util::DeviceExt as _;
     let block = desc.format.block_copy_size(None).unwrap_or(0) as usize;
-    if data.len() <= band
+    if data.len() <= DIRECT_MAX
         || block == 0
         || desc.format.block_dimensions() != (1, 1)
         || desc.dimension != wgpu::TextureDimension::D2
@@ -440,9 +447,12 @@ fn create_banded(
                 if staged >= band {
                     let index = queue.submit([]);
                     if let Some(earlier) = previous.replace(index) {
+                        // Bounded: the wait only frees the band's staging
+                        // buffer sooner; wgpu's own staging accounting
+                        // keeps the upload correct if it times out.
                         let _ = device.poll(wgpu::PollType::Wait {
                             submission_index: Some(earlier),
-                            timeout: None,
+                            timeout: Some(std::time::Duration::from_millis(250)),
                         });
                     }
                     staged = 0;
