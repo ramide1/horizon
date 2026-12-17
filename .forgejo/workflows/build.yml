@@ -145,7 +145,11 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt_update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             bash python3 build-essential gcc-aarch64-linux-gnu g++-aarch64-linux-gnu binutils-aarch64-linux-gnu \
-            git nodejs ca-certificates curl pkg-config file zip unzip rclone rsync
+            git nodejs ca-certificates curl pkg-config file zip unzip rclone rsync lld
+          # The cross gcc looks for its linker under the target prefix: point it at lld
+          # (GNU ld overflows AArch64's +-128 MiB branch range on the game binary once
+          # mimalloc's sections are linked in: R_AARCH64_CALL26 against mi_free).
+          ln -sf /usr/bin/ld.lld /usr/local/bin/aarch64-linux-gnu-ld.lld
           dpkg --add-architecture arm64
           DEBIAN_FRONTEND=noninteractive apt_update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -200,7 +204,7 @@ jobs:
           # got rustc SIGKILLed (OOM) compiling horizon-world (run 22966).
           # RUSTFLAGS replaces the config rustflags, and codegen-units=16
           # (the profile.fast / low-RAM setting) cuts the per-crate peak.
-          echo "RUSTFLAGS=-Zthreads=2" >> "$GITHUB_ENV"
+          echo "RUSTFLAGS=-Zthreads=2 -C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
           echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16" >> "$GITHUB_ENV"
       - name: Build client (aarch64 cross)
         env:
