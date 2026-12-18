@@ -80,3 +80,17 @@ python3 tools/lang_coverage.py --summary --show-keys
 ## Docs
 
 [CONTRIBUTING.md](CONTRIBUTING.md) · [docs/architecture.md](docs/architecture.md) · [docs/parity-workflow.md](docs/parity-workflow.md) · [docs/native-client.md](docs/native-client.md) · [docs/server-levels.md](docs/server-levels.md) · [docs/rust-parity.md](docs/rust-parity.md) · [docs/known-issues.md](docs/known-issues.md) · [docs/release-flow.md](docs/release-flow.md) · [docs/README.md](docs/README.md)
+
+## This fork
+
+Everything above is upstream's guidance and still applies. These are the fork-only facts:
+
+- **Remotes:** `origin` is `github.com/ramide1/horizon` (this fork); `upstream` is `horizon-rust/horizon`. Never push to `upstream`.
+- **Sync upstream before other work:** rebase (never merge) onto `upstream/maintainer/26.4-consolidated`, after `git branch backup/pre-<sha>-<head>`; never force-push. Resolve conflicts keeping both sides, then `cargo check -p horizon-game`.
+- **AGENTS.md/README.md/docs are upstream files that get rebased:** keep fork-only notes in this section or under `ports/`, not scattered through upstream text.
+- **The `horizon-client` binary belongs to the `horizon-game` package:** `cargo build -p horizon-client` only builds the lib; build/run with `-p horizon-game`.
+- **rustc 1.97 is required** (Cargo.lock/wasmtime) even though the workspace declares 1.95; CI pins 1.97.0.
+- **R36S port:** see `ports/r36s/README.md`. Cross build target `aarch64-unknown-linux-gnu` linked with lld (GNU ld overflows AArch64's branch range once mimalloc is in), device glibc ceiling 2.41. `assets.zip` is Mojang-derived and never committed. The port script's filename is what EmulationStation shows in Ports (FAT SD cards reject `:`).
+- **Host runs here:** desktop GL only works with `--offscreen` ("gl not compatible with provided surface" otherwise); Vulkan works offscreen and windowed. Use `--control --control-socket`, fresh `mktemp -d` dirs, and `screenshot` through the socket.
+- **CI is GitHub Actions** (`.github/workflows/build.yml`: R36S port package + release attach); there is no Forgejo.
+- **`horizon-server` is a separate repo** (`../horizon-server`): it builds upstream at the pinned `HORIZON_COMMIT` plus `patches/`; after repinning, re-check every patch with `git apply --check`.
