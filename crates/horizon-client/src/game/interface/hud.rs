@@ -84,6 +84,19 @@ impl Game<'_> {
         self.frame_graph
             .draw(self.settings.horizon.overlay, batch, &self.gui.atlas);
         self.draw_pad_over_hud(batch);
+        // HORIZON_DEBUG_ATLAS=1 draws the shared GUI atlas over the top-left
+        // quarter of the screen through the HUD pipeline: when widgets come
+        // out black on a device, this says whether the atlas sampled there is
+        // black too (texture/upload) or the widget geometry and colours are
+        // at fault.
+        if std::env::var_os("HORIZON_DEBUG_ATLAS").is_some() {
+            let (w, h) = (batch.width * 0.5, batch.height * 0.5);
+            batch.quad(
+                [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]],
+                [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+                0xFFFF_FFFF,
+            );
+        }
     }
     #[cfg(test)]
     pub(super) fn hud_layers(&mut self, size: [u32; 2]) -> HudBatch {

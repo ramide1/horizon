@@ -667,6 +667,23 @@ fn native_multi_draw_limit(adapter: &wgpu::Adapter, multi_draw: bool) -> u32 {
     }
 }
 
+/// Holds one adapter for the whole process on Linux's OpenGL backend: crusty's EGL frontend
+/// (handheld ports) makes `eglTerminate` fail once the last wgpu adapter drops at exit, and
+/// khronos-egl then panics unwrapping the missing error. The EGL display is process-wide, so
+/// keeping one adapter alive is harmless and stops the terminate; Vulkan and the other
+/// backends have no such display to terminate.
+fn keep_egl_display_alive(adapter: &wgpu::Adapter) {
+    #[cfg(target_os = "linux")]
+    {
+        static KEPT: std::sync::OnceLock<wgpu::Adapter> = std::sync::OnceLock::new();
+        if adapter.get_info().backend == wgpu::Backend::Gl {
+            let _ = KEPT.set(adapter.clone());
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = adapter;
+}
+
 /// Where draw `i`'s `DrawIndexedIndirectArgs` sit in an indirect buffer that holds them from
 /// draw `base` on: 20 bytes a draw.
 fn indirect_offset(i: usize, base: u32) -> u64 {
@@ -3398,6 +3415,7 @@ impl Renderer {
             }
         };
         let window = target.current;
+        keep_egl_display_alive(&adapter);
         // A device that is already lost, one `previous` handed over included, makes every
         // resource built below invalid, so building them is work nobody can use (#15464).
         // Report the loss, which the game answers with a renderer on a new device.
@@ -17234,9 +17252,36 @@ impl Renderer {
             }
         }
         let blur_at = menu_blur.map_or(0, |_| frame.hud.blur_at);
+        // A menu that draws nothing (the R36S "panorama only" report) is either an empty HUD
+        // batch on the game side or a GPU-side draw failure; one line per change of that tells
+        // the two apart in Launcherlog.txt.
+        {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static HUD_VERTICES: AtomicU64 = AtomicU64::new(u64::MAX);
+            let vertices = frame.hud.vertices.len() as u64;
+            let was = HUD_VERTICES.swap(vertices, Ordering::Relaxed);
+            if was != vertices && (was == u64::MAX || (was == 0) != (vertices == 0)) {
+                let atlas = self.hud.atlas_texture.as_ref();
+                log::info!(
+                    "Horizon: hud vertices {was} -> {vertices} (atlas {}, {}x{}, gpu max {}, \
+                     scale {}, zoom {}, frame {}x{})",
+                    if atlas.is_some() {
+                        "uploaded"
+                    } else {
+                        "missing"
+                    },
+                    atlas.map_or(0, |t| t.width()),
+                    atlas.map_or(0, |t| t.height()),
+                    self.device.limits().max_texture_dimension_2d,
+                    frame.hud.scale,
+                    self.hud.zoom,
+                    self.config.width,
+                    self.config.height,
+                );
+            }
+        }
         let surfaces = HudSurfaces {
             hud: frame.hud,
-            hud_target,
             coverage: coverage.as_ref(),
             view_target,
             target_texture,
