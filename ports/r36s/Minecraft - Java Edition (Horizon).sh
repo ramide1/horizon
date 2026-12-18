@@ -43,8 +43,14 @@ cd "$GAMEDIR" || exit 1
 # Uncomment the following file to log the output, for debugging purpose
 > "$GAMEDIR/Launcherlog.txt" && exec > >(tee "$GAMEDIR/Launcherlog.txt") 2>&1
 
-# Optional user overrides (render distance, wgpu backend, ...).
-[ -f "$GAMEDIR/horizon.env" ] && source "$GAMEDIR/horizon.env"
+# Optional user overrides (render distance, wgpu backend, ...). Exported so
+# every variable reaches the game process, not only the ones this script
+# expands itself (`HORIZON_DEBUG_ATLAS=1` without export would stay here).
+if [ -f "$GAMEDIR/horizon.env" ]; then
+  set -a
+  source "$GAMEDIR/horizon.env"
+  set +a
+fi
 
 if [ "$CFW_NAME" = "ROCKNIX" ] && command -v swaymsg >/dev/null 2>&1; then
   swaymsg seat seat0 hide_cursor 0 2>/dev/null || true
