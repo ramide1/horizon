@@ -64,7 +64,7 @@ layout as the R36S port, under `sd:/horizon/`:
   *latest* nightly + ctru-rs HEAD + `strip = false` (see below); the
   previously pinned combo (nightly-2025-07-25 + vendored ctru-rs) no
   longer compiles against current libctru headers.
-- CI job `build-3ds-example` in `.forgejo/workflows/build.yml` builds
+- CI job `build-3ds-example` in `.github/workflows/build.yml` builds
   `hello/` inside the `devkitpro/devkitarm` container (nightly +
   `cargo install --locked cargo-3ds`, then `cargo 3ds build --release`).
   It is marked `continue-on-error` until the first green run on the

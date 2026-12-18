@@ -3,3 +3,6 @@
 # makes the generated lock machine-specific.
 target/
 Cargo.lock
+
+# Built probe output.
+*.3dsx

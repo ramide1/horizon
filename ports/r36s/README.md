@@ -12,7 +12,7 @@ for RK3326 handhelds (R36S and classmates) running ArkOS/JELOS/ROCKNIX.
 | `create-assets-zip.sh` | Interactive wrapper: asks for an assets folder or game jar and builds `assets.zip`. |
 | `package-portmaster.sh` | Stages binary + bundled libs + templates into the port zip. |
 
-CI: `.forgejo/workflows/build.yml` (job `build-portmaster-r36s`) cross-builds
+CI: `.github/workflows/build.yml` (job `build-portmaster-r36s`) cross-builds
 the client and packages this port; `deploy_release.yml` rebuilds at a release
 tag and attaches the zip. Verification there is structural (ELF arch, zip
 contents, script syntax). **On-device runtime is a manual check** — see

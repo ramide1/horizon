@@ -47,3 +47,8 @@
 
 # Crowdin's export, read by tools/crowdin_import.py: the lang files are the copy that ships.
 /l10n/
+
+# Agent tooling and specs: local only, never tracked.
+/.agents/
+/skills-lock.json
+/specs/

@@ -1,0 +1,43 @@
+# Deploys a published release: dispatches build.yml at the release tag,
+# which rebuilds the packages and attaches them to the release (the
+# attach-release job there). GitHub keeps artifacts inside their run,
+# so the release is rebuilt at the tag instead of downloading another
+# run's artifacts.
+#
+# A release whose tag predates this workflow cannot be dispatched (the
+# workflow file must exist at that ref): re-run it by hand with
+#   gh workflow run build.yml --ref <tag> -f release_tag=<tag>
+
+name: Deploy Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  actions: write
+  contents: read
+
+# One dispatch per release: cancelling could swallow it and leave the
+# release empty. A dispatched build runs in its own workflow, so it is
+# not cancelled from here either way.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  trigger-rebuild:
+    name: Rebuild ${{ github.event.release.tag_name }} and attach packages
+    runs-on: ${{ vars.RUNNER_LINUX || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    steps:
+      - name: Dispatch build.yml at the release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # No checkout in this job: gh cannot infer the repository.
+          GH_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ github.event.release.tag_name }}
+        run: |
+          set -eu
+          gh workflow run build.yml --ref "$TAG_NAME" -f release_tag="$TAG_NAME"
+          echo "dispatched build.yml for tag $TAG_NAME; it attaches the packages to the release"
