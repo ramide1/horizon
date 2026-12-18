@@ -185,10 +185,19 @@ mkdir -p "$GAMEDIR/saves" "$GAMEDIR/home"
 # first frames (title panorama freezes on the first presented frame,
 # Launcherlog). With vsync off the renderer picks Immediate/Mailbox when
 # the EGL offers it. Seeded when options.txt is absent, forced when present.
+# The accessibility onboarding screen (the first screen a fresh install shows)
+# draws nothing but the panorama on this port and looks like a hang, so it is
+# skipped: the title menu shows instead, and its options stay in
+# Options > Accessibility. Forced off like the vsync above.
 if [ -f "$GAMEDIR/options.txt" ]; then
   sed -i 's/^enableVsync:true/enableVsync:false/' "$GAMEDIR/options.txt" 2>/dev/null || true
+  if grep -q '^onboardAccessibility:' "$GAMEDIR/options.txt"; then
+    sed -i 's/^onboardAccessibility:.*/onboardAccessibility:false/' "$GAMEDIR/options.txt" 2>/dev/null || true
+  else
+    printf 'onboardAccessibility:false\n' >> "$GAMEDIR/options.txt"
+  fi
 else
-  printf 'enableVsync:false\n' > "$GAMEDIR/options.txt"
+  printf 'enableVsync:false\nonboardAccessibility:false\n' > "$GAMEDIR/options.txt"
 fi
 
 # Present mode Immediate (with the vsync off above), forced in

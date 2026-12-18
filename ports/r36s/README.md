@@ -6,8 +6,8 @@ for RK3326 handhelds (R36S and classmates) running ArkOS/JELOS/ROCKNIX.
 
 | File | What it is |
 |---|---|
-| `Horizon.sh` | PortMaster entry point (zip root). Mounts `weston_pkg`, extracts `assets.zip` on first run, runs the client under Weston. |
-| `horizon/port.json`, `gameinfo.xml`, `cover.png`, `horizon.gptk` | PortMaster manifest (also copied to the zip root next to `Horizon.sh`, where the games list reads the title from), frontend entry, cover art, gamepad→keys/mouse layer for menus. |
+| `Minecraft - Java Edition (Horizon).sh` | PortMaster entry point (zip root). Mounts `weston_pkg`, extracts `assets.zip` on first run, runs the client under Weston. The Ports list shows this filename, so it carries the display name (a dash, not a colon: FAT SD cards reject `:`). |
+| `horizon/port.json`, `gameinfo.xml`, `cover.png`, `horizon.gptk` | PortMaster manifest (also copied to the zip root next to the port script, where the games list reads the title from), frontend entry, cover art, gamepad→keys/mouse layer for menus. |
 | `make-assets-zip.sh` | Builds `assets.zip` on your PC from your own jar + launcher assets (see below). |
 | `create-assets-zip.sh` | Interactive wrapper: asks for an assets folder or game jar and builds `assets.zip`. |
 | `package-portmaster.sh` | Stages binary + bundled libs + templates into the port zip. |
@@ -47,7 +47,7 @@ major from `research-lock.json`), `--no-sounds` (skip the ~380 MB sound copy
 for a smaller, silent zip; default includes sounds), `--keep-work`.
 
 The zip root is the prepared folder itself (`registries.json` at the top).
-On the device, `Horizon.sh` extracts it to `horizon/.horizon-client/26.4/`
+On the device, the port script extracts it to `horizon/.horizon-client/26.4/`
 on first run and passes that folder with `--resources`. Replacing
 `assets.zip` later has no effect until `.horizon-client/` is deleted.
 
@@ -122,7 +122,7 @@ menus and inventory: left stick WASD, right stick mouse look, A jump,
 B drop, X/Y inventory, L2/R2 place/break, L1/R1 hotbar wheel, L3 sprint,
 R3 sneak, Start pause, Select (hold) hotkey layer.
 
-Optional `horizon.env` next to `Horizon.sh` (sourced before launch):
+Optional `horizon.env` next to the port script (sourced before launch):
 
 ```sh
 HORIZON_RENDER_DISTANCE=4   # default 6; lower on 1 GB devices

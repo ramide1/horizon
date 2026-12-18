@@ -248,5 +248,5 @@ Listo: $OUTPUT
 Es un payload derivado de Mojang: NO lo trackees ni lo subas a ningún repo
 (quedó excluido en .git/info/exclude si es el assets.zip de la raíz).
 Copialo a mano dentro de la carpeta horizon/ del port en el dispositivo,
-junto a Horizon.sh.
+junto al script del port.
 EOF

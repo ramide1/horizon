@@ -263,12 +263,12 @@ jobs:
           # kills unzip with SIGPIPE on the early match that follows
           # the launcher entry, failing an otherwise good zip.
           unzip -l "$zip" > /tmp/zip-listing.txt
-          grep -q "Horizon.sh" /tmp/zip-listing.txt || { echo "::error::launcher missing from zip"; exit 1; }
+          grep -qF "Minecraft - Java Edition (Horizon).sh" /tmp/zip-listing.txt || { echo "::error::launcher missing from zip"; exit 1; }
           grep -q "horizon/horizon-client" /tmp/zip-listing.txt || { echo "::error::client binary missing from zip"; exit 1; }
           grep -q "horizon/port.json" /tmp/zip-listing.txt || { echo "::error::port.json missing from zip"; exit 1; }
           grep -q "horizon/libs/" /tmp/zip-listing.txt || { echo "::error::bundled libs missing from zip"; exit 1; }
           python3 -m json.tool ports/r36s/horizon/port.json > /dev/null || { echo "::error::port.json is not valid JSON"; exit 1; }
-          bash -n ports/r36s/Horizon.sh || { echo "::error::Horizon.sh has syntax errors"; exit 1; }
+          bash -n "ports/r36s/Minecraft - Java Edition (Horizon).sh" || { echo "::error::the port script has syntax errors"; exit 1; }
           bash -n ports/r36s/package-portmaster.sh || { echo "::error::package-portmaster.sh has syntax errors"; exit 1; }
           bash -n ports/r36s/make-assets-zip.sh || { echo "::error::make-assets-zip.sh has syntax errors"; exit 1; }
       - name: Free the build directory

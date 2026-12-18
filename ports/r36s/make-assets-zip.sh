@@ -6,7 +6,7 @@
 #
 # Nothing is downloaded and no Mojang file is committed: horizon-prepare
 # refuses to fetch the game too. The resulting assets.zip is what the
-# game loads on the handheld (Horizon.sh extracts it on first run and
+# game loads on the handheld (the port script extracts it on first run and
 # passes the folder via --resources). Sounds are included by default
 # (--complete); pass --no-sounds for a smaller, silent zip.
 #
@@ -191,6 +191,6 @@ fi
 
 ls -lh "$OUTPUT_ABS"
 if command -v sha256sum >/dev/null 2>&1; then sha256sum "$OUTPUT_ABS"; fi
-echo "Copy assets.zip into the horizon/ folder of the port on the device (next to Horizon.sh's game binary), then launch."
+echo "Copy assets.zip into the horizon/ folder of the port on the device (next to the port script's game binary), then launch."
 [ "$KEEP_WORK" -eq 1 ] && echo "staging kept at $WORK_DIR" || trap - EXIT
 if [ "$KEEP_WORK" -ne 1 ]; then rm -rf "$WORK_DIR"; fi
