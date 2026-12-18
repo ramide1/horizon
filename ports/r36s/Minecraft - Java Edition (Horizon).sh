@@ -14,7 +14,8 @@
 # config and home also live in the port folder: back it up to keep
 # your worlds. Build payloads with ports/r36s/create-assets-zip.sh.
 #
-# Optional tweaks: create horizon.env next to this script (or override
+# Optional tweaks: create horizon.env in the port folder (horizon/, next to
+# the game files on the device) or override
 # the environment) for HORIZON_RENDER_DISTANCE (default 6) and
 # WGPU_BACKEND (unset = auto: Vulkan first, then the OpenGL ES fallback
 # the Linux build ships; set to gl to force GL, vulkan to force Vulkan).

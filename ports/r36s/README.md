@@ -122,7 +122,8 @@ menus and inventory: left stick WASD, right stick mouse look, A jump,
 B drop, X/Y inventory, L2/R2 place/break, L1/R1 hotbar wheel, L3 sprint,
 R3 sneak, Start pause, Select (hold) hotkey layer.
 
-Optional `horizon.env` next to the port script (sourced before launch):
+Optional `horizon.env` in the port folder (`horizon/`, next to the game files;
+`/roms/ports/horizon/horizon.env` on the device), sourced and exported before launch:
 
 ```sh
 HORIZON_RENDER_DISTANCE=4   # default 6; lower on 1 GB devices
