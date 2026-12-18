@@ -50,6 +50,9 @@ if [ -f "$GAMEDIR/horizon.env" ]; then
   set -a
   source "$GAMEDIR/horizon.env"
   set +a
+  # What reached the game, so a Launcherlog says whether a test variable
+  # (HORIZON_DEBUG_ATLAS, a backend override...) was actually applied.
+  export -p | grep -E 'declare -x (HORIZON_|WGPU_)' || true
 fi
 
 if [ "$CFW_NAME" = "ROCKNIX" ] && command -v swaymsg >/dev/null 2>&1; then
