@@ -3966,9 +3966,6 @@ impl Renderer {
         );
         let sky_base_after_solid =
             sky_depth_equal("Sky base (after solid)", "vs_sky", "fs_sky_base", &[], None);
-        if previous.is_some() {
-            log::info!("Horizon renderer: rebuild stage: sky pipelines");
-        }
         let sunrise_pipeline = pipeline(
             "Sunrise fan",
             "vs_sunrise",
@@ -4097,6 +4094,9 @@ impl Renderer {
             false,
             Some(alpha_blend),
         );
+        }
+        if previous.is_some() {
+            log::info!("Horizon renderer: rebuild stage: sky pipelines");
         }
         // The debug crosshair with the HUD: with its coverage on the layered frame, and in the
         // overlays' format where that isn't the frame's.
@@ -4466,6 +4466,117 @@ impl Renderer {
             log::info!("Horizon renderer: rebuild stage: atlas uploaded");
         }
         let atlas_view = atlas.create_view(&Default::default());
+        // HUD diagnostics for devices where the HUD draws nothing: the atlas it
+        // was built with, and an option to swap it for a white texel so a
+        // missing HUD distinguishes bad sampling from bad geometry.
+        let debug_hud = std::env::var_os("HORIZON_DEBUG_HUD").is_some();
+        if debug_hud {
+            let sampled = atlas_pixels.chunks_exact(4).step_by(16).count();
+            let lit = atlas_pixels
+                .chunks_exact(4)
+                .step_by(16)
+                .filter(|p| p[3] > 0)
+                .count();
+            log::info!(
+                "Horizon debug: hud atlas {atlas_width}x{atlas_height} revision {atlas_revision}, \
+                 {} bytes, {lit}/{sampled} sampled texels with alpha",
+                atlas_pixels.len()
+            );
+            if let Some(path) = std::env::var_os("HORIZON_DEBUG_HUD_ATLAS_DUMP") {
+                let (w, h) = (atlas_width as usize, atlas_height as usize);
+                let mut ppm =
+                    format!("P6\n{} {}\n255\n", w.div_ceil(4), h.div_ceil(4)).into_bytes();
+                for y in (0..h).step_by(4) {
+                    for x in (0..w).step_by(4) {
+                        let i = (y * w + x) * 4;
+                        ppm.extend_from_slice(&atlas_pixels[i..i + 3]);
+                    }
+                }
+                match std::fs::write(&path, ppm) {
+                    Ok(()) => log::info!(
+                        "Horizon debug: hud atlas dumped to {}",
+                        std::path::Path::new(&path).display()
+                    ),
+                    Err(e) => log::warn!("Horizon debug: hud atlas dump failed: {e}"),
+                }
+            }
+        }
+        if debug_hud && std::env::var_os("HORIZON_DEBUG_HUD_READBACK").is_some() {
+            // Read a GPU row back where the CPU atlas has an opaque texel: if
+            // the GPU copy is zero there, the upload is what failed, not UVs.
+            let (w, h) = (atlas_width as usize, atlas_height as usize);
+            let found = (0..h).find_map(|y| {
+                (0..w).find(|&x| atlas_pixels[(y * w + x) * 4 + 3] == 255).map(|x| (x, y))
+            });
+            if let Some((x, y)) = found {
+                let bx = (x as u32).min(atlas_width.saturating_sub(64));
+                let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("Atlas readback"),
+                    size: 256,
+                    usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                let mut encoder = device.create_command_encoder(&Default::default());
+                encoder.copy_texture_to_buffer(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &atlas,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d { x: bx, y: y as u32, z: 0 },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &buffer,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(256),
+                            rows_per_image: Some(1),
+                        },
+                    },
+                    wgpu::Extent3d {
+                        width: 64,
+                        height: 1,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                queue.submit([encoder.finish()]);
+                let slice = buffer.slice(..);
+                slice.map_async(wgpu::MapMode::Read, |_| {});
+                let _ = device.poll(wgpu::PollType::wait_indefinitely());
+                let gpu = slice.get_mapped_range().expect("atlas readback maps");
+                let cpu_at = (y * w + x as usize) * 4;
+                let gpu_at = (x as usize - bx as usize) * 4;
+                log::info!(
+                    "Horizon debug: atlas readback at {x},{y} (row {bx}): cpu {:?} gpu {:?}",
+                    &atlas_pixels[cpu_at..cpu_at + 4],
+                    &gpu[gpu_at..gpu_at + 4],
+                );
+            }
+        }
+        let debug_white =
+            debug_hud && std::env::var_os("HORIZON_DEBUG_HUD_WHITE").is_some();
+        let white_texture = debug_white.then(|| {
+            device.create_texture_with_data(
+                &queue,
+                &wgpu::TextureDescriptor {
+                    label: Some("Debug white"),
+                    size: wgpu::Extent3d {
+                        width: 1,
+                        height: 1,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                    texture_binding_view_dimension: None,
+                },
+                wgpu::util::TextureDataOrder::LayerMajor,
+                &[255u8, 255, 255, 255][..],
+            )
+        });
+        let white_view = white_texture.as_ref().map(|t| t.create_view(&Default::default()));
         // vanilla's `GlintSampler`: enchanted_glint_item as its own texture,
         // repeated per pixel (`clamp: false`), linear without mipmaps
         // (`blur: true`).
@@ -4542,7 +4653,7 @@ impl Renderer {
         let mut hud = HudRenderer::new(
             &device,
             overlay_format,
-            &atlas_view,
+            white_view.as_ref().unwrap_or(&atlas_view),
             &glint_view,
             &glint_armor_view,
             &glint_sampler,
@@ -10138,6 +10249,38 @@ impl Renderer {
             // The staged particle quads were this frame's: a later frame must not draw them.
             self.particle_quads.clear();
             return Err("the graphics device was lost".into());
+        }
+        // Debug: screenshots without an input device (a device whose weston
+        // never saw a keyboard). HORIZON_DEBUG_SHOT_DIR names the folder and
+        // HORIZON_DEBUG_SHOT_SECONDS the interval (at least 5, 20 by default).
+        if let Some(dir) = std::env::var_os("HORIZON_DEBUG_SHOT_DIR")
+            && self.screenshot.is_none()
+        {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static LAST: AtomicU64 = AtomicU64::new(0);
+            let every = std::env::var("HORIZON_DEBUG_SHOT_SECONDS")
+                .ok()
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(20)
+                .max(5);
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            let last = LAST.load(Ordering::Relaxed);
+            if now.saturating_sub(last) >= every
+                && LAST
+                    .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+                    .is_ok()
+            {
+                let path = std::path::PathBuf::from(dir).join(format!("auto-{now}.png"));
+                log::info!("Horizon debug: automatic screenshot to {}", path.display());
+                self.screenshot = Some(ScreenshotRequest {
+                    path,
+                    size: None,
+                    scaled: true,
+                    background: false,
+                });
+            }
         }
         // Submit mutations independently of surface acquisition and discardable frame work.
         if !frame.hud.dynamic_commands.is_empty()
@@ -17252,6 +17395,11 @@ impl Renderer {
             }
         }
         let blur_at = menu_blur.map_or(0, |_| frame.hud.blur_at);
+        // HUD diagnostics can drop the coverage attachment: if the HUD draws
+        // with it gone, its format or the second target is what the GPU refuses.
+        let hud_coverage_target = coverage
+            .as_ref()
+            .filter(|_| std::env::var_os("HORIZON_DEBUG_HUD_NO_COVERAGE").is_none());
         // A menu that draws nothing (the R36S "panorama only" report) is either an empty HUD
         // batch on the game side or a GPU-side draw failure; one line per change of that tells
         // the two apart in Launcherlog.txt.
@@ -17280,9 +17428,13 @@ impl Renderer {
                 );
             }
         }
+        let debug_checks = std::env::var_os("HORIZON_DEBUG_HUD")
+            .is_some()
+            .then(|| GpuChecks::push(&self.device));
         let surfaces = HudSurfaces {
             hud: frame.hud,
-            coverage: coverage.as_ref(),
+            hud_target,
+            coverage: hud_coverage_target,
             view_target,
             target_texture,
             layered,
@@ -17291,6 +17443,12 @@ impl Renderer {
             blur.begin_regions();
         }
         self.draw_hud_range(encoder, &surfaces, 0..blur_at, timing.as_mut());
+        if let Some(checks) = debug_checks {
+            match checks.pop() {
+                Some(error) => log::error!("Horizon debug: HUD pass (before blur) error: {error:?}"),
+                None => log::info!("Horizon debug: HUD pass (before blur) drew without a GPU error"),
+            }
+        }
         if let Some(radius) = menu_blur {
             let format = self.output.frame.overlay_format;
             let device = &self.device;
@@ -17340,8 +17498,17 @@ impl Renderer {
         {
             blur.release();
         }
+        let debug_checks = std::env::var_os("HORIZON_DEBUG_HUD")
+            .is_some()
+            .then(|| GpuChecks::push(&self.device));
         let rest = blur_at..frame.hud.vertices.len() as u32;
         self.draw_hud_range(encoder, &surfaces, rest, timing.as_mut());
+        if let Some(checks) = debug_checks {
+            match checks.pop() {
+                Some(error) => log::error!("Horizon debug: HUD pass error: {error:?}"),
+                None => log::info!("Horizon debug: HUD pass drew without a GPU error"),
+            }
+        }
         if overlay.real {
             self.own_timing = timing;
         }

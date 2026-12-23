@@ -4931,6 +4931,34 @@ impl HudRenderer {
         if vertices.is_empty() || size.contains(&0) {
             return;
         }
+        if std::env::var_os("HORIZON_DEBUG_HUD").is_some() {
+            use std::sync::atomic::{AtomicBool, Ordering};
+            static LOGGED: AtomicBool = AtomicBool::new(false);
+            if !LOGGED.swap(true, Ordering::Relaxed) {
+                let runs = batch.runs_in(vertices.clone());
+                log::info!(
+                    "Horizon debug: hud draw {}..{} of {} vertices, scale {}, zoom {}, \
+                     size {size:?}, coverage {}, runs {}",
+                    vertices.start,
+                    vertices.end,
+                    batch.vertices.len(),
+                    batch.scale,
+                    self.zoom,
+                    coverage.is_some(),
+                    runs.len(),
+                );
+                for v in batch.vertices.iter().take(3) {
+                    log::info!(
+                        "Horizon debug: hud vertex pos {:?} uv {:?} color {:#010x} depth {} text {}",
+                        v.pos,
+                        v.uv,
+                        v.color,
+                        v.depth,
+                        v.text,
+                    );
+                }
+            }
+        }
         let mut attachments = [None, None];
         attachments[0] = Some(wgpu::RenderPassColorAttachment {
             view: target,

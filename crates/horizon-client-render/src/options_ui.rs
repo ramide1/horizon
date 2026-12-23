@@ -1849,10 +1849,6 @@ pub enum Event {
     ListMusicTracks,
     /// A Music page row: play this track of this event now.
     PlayMusicTrack(String, String),
-    /// Open the recordings folder in the system file browser.
-    OpenStudioFolder,
-    /// Start playback from the selected Studio recording.
-    OpenStudioReplay(std::path::PathBuf),
     /// The Account page's name field: keep this offline player name (the
     /// game validates and writes it, then answers on `account_message`).
     AccountSaveName(String),
