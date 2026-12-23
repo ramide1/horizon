@@ -147,3 +147,107 @@ optimizaciones internas que se puedan portar tal cual.
    tick scheduler y cache de path types.
 4. FerriteCore: deduplicación de BlockState maps y componentes de items.
 5. Light engine: evaluar ScalableLux/Starlight.
+
+## Cobertura del top 100 (todo mod open source)
+
+Veredicto por mod, ordenado por descargas. **Sí** = técnica aplicable a Horizon;
+**Parcial** = sólo alguna idea; **No** = sin ganancia aplicable (motivo).
+
+| Mod | Licencia | Veredicto | Motivo |
+|---|---|---|---|
+| sodium | LicenseRef-Polyform-Shield-1.0.0 | Parcial | reemplazo del renderer Java: sólo ideas de culling/batching |
+| iris | LGPL-3.0-only | No | shaders: no aplica |
+| entityculling | LicenseRef-tr7zw-Protective-License | Parcial | culling de entidades por visibilidad; licencia restrictiva, sólo ideas |
+| ferrite-core | MIT | Sí | deduplicación de memoria (spec opts-memory) |
+| lithium | LGPL-3.0-only | Sí | ticking/AI/collections del servidor (spec opts-ticking) |
+| immediatelyfast | LGPL-3.0-or-later | Sí | batching del immediate mode (spec opts-render) |
+| sodium-extra | LGPL-3.0-only | No | toggles de settings: sin ganancia de engine propia |
+| modernfix | LGPL-3.0-only | Sí | arranque y fixes: revisar ítem por ítem |
+| moreculling | GPL-3.0-only | Sí | culling por modelo/estado |
+| dynamic-fps | MIT | Parcial | limitar FPS sin foco: cerca de frame_autotune |
+| badoptimizations | ISC | Sí | cache de lightmap y micro-opts |
+| krypton | LGPL-3.0-only | Sí | stack de red (spec opts-net) |
+| language-reload | MIT | No | feature de UI |
+| c2me-fabric | LGPL-3.0-only | Sí | generación de chunks en paralelo |
+| debugify | LGPL-3.0-only | Parcial | fixes de bugs: sólo los que Horizon reproduzca |
+| distanthorizons | LGPL-3.0-only | No | LODs: feature grande de render |
+| oculus | LGPL-3.0-only | No | shaders |
+| memoryleakfix | LGPL-2.1-only | Parcial | fixes de leaks puntuales: sólo si Horizon reproduce el bug |
+| embeddium | LGPL-3.0-only | Parcial | reemplazo del renderer Java |
+| modelfix | GPL-3.0-only | No | fix visual de modelos |
+| packet-fixer | MIT | No | paquetes fuera de los límites del protocolo: no es un problema nuestro |
+| cubes-without-borders | MIT | No | feature de ventana sin bordes |
+| rrls | OSL-3.0 | Parcial | fix de carga de OpenGL en Linux: revisar si aplica |
+| fast-ip-ping | LGPL-3.0-only | No | ping de la lista de servidores (UI) |
+| lmd | LGPL-3.0-only | No | cambia mecánica de despawn: no es optimización transparente |
+| ebe | LGPL-3.0-only | Sí | batching de block entity rendering (opts-render) |
+| fastquit | MIT | Parcial | volver al menú mientras guarda: UX, no engine |
+| modern-ui | LGPL-3.0-or-later | No | feature de UI/fuentes |
+| crash-assistant | LicenseRef-LicenseRef-KostromDan-MML-1.1.3 | No | asistente de crash |
+| sodium-options-api | LGPL-3.0-only | No | API de UI |
+| chunky | GPL-3.0-only | No | herramienta de pregeneración, no optimización de engine |
+| sodium-dynamic-lights | MIT | No | feature de luces dinámicas |
+| servercore | MIT | Sí | tick del servidor, evaluar ítem por ítem |
+| particle-core | MIT | Sí | batching de partículas (opts-render) |
+| ixeris | LGPL-3.0-only | Parcial | restructura del render thread: idea parcial |
+| chloride | LicenseRef-Defensive-Public-Source-Non-Commercial-License-v1.0.1 | Parcial | culling/entity distance; licencia no libre, sólo ideas |
+| bettergrassify | Apache-2.0 | No | feature visual |
+| vmp-fabric | MIT | Parcial | lógica del servidor: muchas ideas, poca reutilización directa |
+| scalablelux | LGPL-3.0-only | Sí | motor de luz stateless, sucesor de Starlight |
+| tooltipfix | MIT | No | fix visual de tooltips |
+| starlight | LGPL-3.0-only | Sí | motor de luz stateless (spec opts-lighting) |
+| starlight-forge | LGPL-3.0-only | Sí | motor de luz stateless |
+| lazydfu | MIT | Sí | arranque diferido (opts-ticking/arranque) |
+| fastload | LGPL-2.1-only | Sí | arranque |
+| ai-improvements | LicenseRef-All-Rights-Reserved | Sí | mejoras de AI de mobs; ARR: sólo ideas (opts-ticking) |
+| boat-item-view | LGPL-3.0-only | No | feature visual |
+| modernfix-mvus | LGPL-3.0-only | Sí | fork de ModernFix |
+| leaves-be-gone | MPL-2.0 | No | feature visual |
+| sodium-extras | LGPL-3.0-only | No | toggles de settings |
+| better-block-entities | LGPL-3.0-or-later | Sí | batching de block entities (opts-render) |
+| alternate-current | MIT | Sí | redstone wire no-locacional (spec opts-redstone) |
+| cull-leaves | MIT | Sí | culling de hojas |
+| threadtweak | MIT | No | prioridades de threads: ya cubierto por el script del port |
+| zfastnoise | MPL-2.0 | Sí | ruido de worldgen (verificar si aplica al motor) |
+| asyncparticles | LGPL-3.0-only | Sí | partículas asíncronas (opts-render) |
+| better-beds | MIT | No | feature visual |
+| ksyxis | MIT | Parcial | carga de mundo salteando chunks: riesgo de parity |
+| structure-layout-optimizer | MIT | Sí | BoxOctree de piezas jigsaw (spec opts-worldgen) |
+| notenoughrecipebook | LicenseRef-All-Rights-Reserved | No | feature de UI |
+| rubidium-extra | LGPL-3.0-only | No | toggles de settings |
+| gputape | GPL-3.0-only | No | render backend alternativo |
+| forcecloseworldloadingscreen | MIT | Parcial | salta pantallas de carga: UX |
+| cull-less-leaves | LGPL-3.0-only | Sí | culling de hojas |
+| nvidium | LGPL-3.0-only | No | backend de render específico de NVidia |
+| faster-random | Apache-2.0 | No | cambia la secuencia RNG: rompe parity |
+| radium | LGPL-3.0-only | Sí | fork de Lithium, mismas ideas |
+| you-shall-not-spawn | LicenseRef-AGNYA-License | No | feature de spawn |
+| async-locator | MIT | Sí | locate de estructuras asíncrono |
+| sodium-options-mod-compat | LicenseRef-Tonis-MMC-License | No | API de UI |
+| gnetum | LGPL-3.0-only | Sí | updates de HUD repartidos en frames (opts-render) |
+| sodiumleafculling | MIT | Sí | culling de hojas |
+| krypton-fnp | LGPL-3.0-only | Sí | stack de red, fork |
+| exordium | GPL-3.0-only | Sí | HUD a menos FPS (spec opts-render) |
+| redirected | LGPL-3.0-only | No | evita arrays de enum.values(); los enums de Rust ya son zero-cost |
+| better-clouds | MPL-2.0 | No | feature visual de nubes |
+| flerovium | LGPL-3.0-only | No | backend de render (Embeddium) |
+| vulkanmod | LGPL-3.0-only | No | backend de render completo |
+| lazy-language-loader | LGPL-3.0-only | Sí | recarga sólo el idioma al cambiarlo (carga) |
+| rubidium | LGPL-3.0-only | Parcial | reemplazo del renderer Java |
+| entity-view-distance | LGPL-3.0-only | Parcial | distancia de entidades: el port ya tiene activation range |
+| huge-structure-blocks | LGPL-3.0-only | Parcial | límites de estructura: feature, no optimización de tick |
+| shield-statuses | MIT | No | overlay visual de escudos |
+| clean-f3 | MIT | No | UI del F3 |
+| feytweaks | MIT | Parcial | signs y beacons: micro-optimizaciones sueltas |
+| mobsbegone | MIT | No | feature de spawn blacklist |
+| toadlib | GPL-3.0-or-later | No | librería |
+| distraction-free-recipes | LicenseRef-Tonis-MMC-License | No | feature de UI |
+| iris-flw-compat | CC0-1.0 | No | compat de shaders |
+| complete-shield-fixes | MIT | No | fixes de bugs de escudos |
+| serverpingerfixer | MIT | No | ping de la lista de servidores (UI) |
+| item-obliterator | LicenseRef-AGNYA-License | No | feature de configuración |
+| colorwheel | LGPL-3.0-only | No | compat de shaders |
+| fast-item-frames | MPL-2.0 | Parcial | render de item frames: batching de block entities |
+| icterine | GPL-3.0-or-later | Sí | triggers de advancements |
+
+Total con fuente y licencia: 94 mods.
