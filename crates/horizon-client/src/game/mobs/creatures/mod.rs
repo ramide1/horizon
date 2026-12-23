@@ -1616,13 +1616,21 @@ impl Game<'_> {
             let near = |x: i32, z: i32| {
                 (-1..=1).any(|dx| (-1..=1).any(|dz| levels.entity_ticking(x + dx, z + dz)))
             };
+            let sat_out = activation::sat_out();
             climbing.extend(self.mobs.iter().map(|m| {
                 let (x, z) = (
                     m.position.x.floor() as i32 >> 4,
                     m.position.z.floor() as i32 >> 4,
                 );
-                near(x, z).then(|| m.on_climbable(&w))
+                if !near(x, z) {
+                    None
+                } else if sat_out.contains(&m.id) {
+                    Some(m.on_climbable)
+                } else {
+                    Some(m.on_climbable(&w))
+                }
             }));
+            activation::give_back_sat_out(sat_out);
         }
         let ticking = self.entity_ticking_area();
         for (m, &climbing) in self.mobs.iter_mut().zip(climbing.iter()) {

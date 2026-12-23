@@ -6,7 +6,7 @@ for RK3326 handhelds (R36S and classmates) running ArkOS/JELOS/ROCKNIX.
 
 | File | What it is |
 |---|---|
-| `Minecraft - Java Edition (Horizon).sh` | PortMaster entry point (zip root). Mounts `weston_pkg`, extracts `assets.zip` on first run, runs the client under Weston. The Ports list shows this filename, so it carries the display name (a dash, not a colon: FAT SD cards reject `:`). |
+| `Minecraft - Java Edition (Horizon).sh` | PortMaster entry point (zip root). With no X11/Wayland it runs the client on the KMS screen (the R36H port's winit/wgpu-hal path); otherwise it mounts `weston_pkg` and runs under Weston. Extracts `assets.zip` on first run when it is not read directly. The Ports list shows this filename, so it carries the display name (a dash, not a colon: FAT SD cards reject `:`). |
 | `horizon/port.json`, `gameinfo.xml`, `cover.png`, `horizon.gptk` | PortMaster manifest (also copied to the zip root next to the port script, where the games list reads the title from), frontend entry, cover art, gamepad→keys/mouse layer for menus. |
 | `make-assets-zip.sh` | Builds `assets.zip` on your PC from your own jar + launcher assets (see below). |
 | `create-assets-zip.sh` | Interactive wrapper: asks for an assets folder or game jar and builds `assets.zip`. |
@@ -17,6 +17,18 @@ the client and packages this port; `deploy_release.yml` rebuilds at a release
 tag and attaches the zip. Verification there is structural (ELF arch, zip
 contents, script syntax). **On-device runtime is a manual check** — see
 “Limitations”.
+
+## Display: KMS or Weston
+
+On a device with no X11 or Wayland the game draws straight to the DRM screen
+through the KMS backend vendored in `third_party/winit`, presenting with GBM
+and page flips (`third_party/wgpu-hal`). `WINIT_KMS=1` forces it,
+`WINIT_KMS=0` goes back to Weston (`weston_pkg` + crusty),
+`WINIT_KMS_DEVICE` picks the DRM device and `WINIT_KMS_SIZE=WxH` overrides the
+size read from sysfs. While the game runs the launcher also sets the CPU/GPU
+governors to performance, locks DDR at 786 MHz (`MEMORY_786=0` leaves it),
+turns on zram swap when there is none and raises swappiness; all of it is
+restored on exit.
 
 ## Assets: `make-assets-zip.sh`
 

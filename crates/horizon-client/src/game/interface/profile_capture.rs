@@ -988,7 +988,6 @@ impl Game<'_> {
             }
         }
     }
-
     fn poll_chat_answer(&mut self) {
         let Some(answer) = &self.profile.chat_answer else {
             return;
