@@ -3,8 +3,11 @@
 # Horizon (Minecraft: Java Edition 26.4 in Rust) - PortMaster launcher
 # for R36S-class aarch64 handhelds (ArkOS / JELOS / ROCKNIX + PortMaster).
 #
-# Native aarch64 build: no emulator or VM runtime. The weston_pkg runtime
-# provides the headless compositor the client window renders into.
+# Native aarch64 build: no emulator or VM runtime. With no X11/Wayland the
+# game draws straight to the DRM screen through its KMS backend (the R36H
+# port's path, third_party/winit + wgpu-hal); otherwise the weston_pkg
+# runtime provides the headless compositor the client window renders into.
+# WINIT_KMS=1 forces KMS, WINIT_KMS=0 the Weston path.
 # Asset payload: assets.zip is read directly by the engine
 # (--resources <zip>: entries stream from the archive, only the
 # registry tables are extracted to the cache on first run). Failing
@@ -15,10 +18,10 @@
 # your worlds. Build payloads with ports/r36s/create-assets-zip.sh.
 #
 # Optional tweaks: create horizon.env in the port folder (horizon/, next to
-# the game files on the device) or override
-# the environment) for HORIZON_RENDER_DISTANCE (default 6) and
-# WGPU_BACKEND (unset = auto: Vulkan first, then the OpenGL ES fallback
-# the Linux build ships; set to gl to force GL, vulkan to force Vulkan).
+# the game files on the device) to override the environment: HORIZON_RENDER_DISTANCE
+# (default 6), WGPU_BACKEND (default gl), WINIT_KMS (1 = KMS screen, 0 = Weston),
+# WINIT_KMS_DEVICE/WINIT_KMS_SIZE, MEMORY_786 (0 leaves the DDR clock alone), and
+# any HORIZON_DEBUG_* the engine reads.
 # Create server.txt in the port folder with a server address
 # (host or host:port) to quick-join it on launch.
 
@@ -55,6 +58,62 @@ if [ -f "$GAMEDIR/horizon.env" ]; then
   # (HORIZON_DEBUG_ATLAS, a backend override...) was actually applied.
   export -p | grep -E 'declare -x (HORIZON_|WGPU_)' || true
 fi
+
+# --- System tuning while the game runs (adapted from the R36H port) -------
+# CPU/GPU governors to performance, DDR locked at 786 MHz (the console's
+# table maximum; MEMORY_786=0 leaves it), more zram if there is no swap and
+# swappiness 100. Everything is put back on exit.
+GOVS="$(ls /sys/devices/system/cpu/cpufreq/policy*/scaling_governor 2>/dev/null) $(ls -d /sys/class/devfreq/*gpu* /sys/class/devfreq/dmc 2>/dev/null | sed 's|$|/governor|')"
+OLD_GOVS=""
+for f in $GOVS; do
+  OLD_GOVS="$OLD_GOVS $f=$(cat "$f" 2>/dev/null)"
+  echo performance | $ESUDO tee "$f" >/dev/null 2>&1
+done
+DMC=/sys/class/devfreq/dmc
+OLD_DMC=""
+if [ -d "$DMC" ] && [ "${MEMORY_786:-1}" = 1 ] && grep -qw 786000000 "$DMC/available_frequencies" 2>/dev/null; then
+  OLD_DMC="$DMC/min_freq=$(cat "$DMC/min_freq" 2>/dev/null) $DMC/max_freq=$(cat "$DMC/max_freq" 2>/dev/null)"
+  echo 786000000 | $ESUDO tee "$DMC/max_freq" >/dev/null 2>&1
+  echo 786000000 | $ESUDO tee "$DMC/min_freq" >/dev/null 2>&1
+fi
+OLD_SWAPPINESS=$(cat /proc/sys/vm/swappiness 2>/dev/null)
+if ! awk 'NR>1{found=1} END{exit !found}' /proc/swaps; then
+  [ -x /usr/local/bin/zram_autostart.sh ] && $ESUDO /usr/local/bin/zram_autostart.sh >/dev/null 2>&1
+  if ! awk 'NR>1{found=1} END{exit !found}' /proc/swaps; then
+    $ESUDO modprobe zram num_devices=1 2>/dev/null
+    $ESUDO swapoff /dev/zram0 2>/dev/null
+    echo 1 | $ESUDO tee /sys/block/zram0/reset >/dev/null 2>&1
+    echo lz4 | $ESUDO tee /sys/block/zram0/comp_algorithm >/dev/null 2>&1
+    echo 768M | $ESUDO tee /sys/block/zram0/disksize >/dev/null 2>&1
+    $ESUDO mkswap /dev/zram0 >/dev/null 2>&1
+    $ESUDO swapon -p 5 /dev/zram0 2>/dev/null
+  fi
+fi
+[ -n "$OLD_SWAPPINESS" ] && echo 100 | $ESUDO tee /proc/sys/vm/swappiness >/dev/null 2>&1
+restore_perf() {
+  for p in $OLD_GOVS $OLD_DMC; do echo "${p#*=}" | $ESUDO tee "${p%%=*}" >/dev/null 2>&1; done
+  [ -n "$OLD_SWAPPINESS" ] && echo "$OLD_SWAPPINESS" | $ESUDO tee /proc/sys/vm/swappiness >/dev/null 2>&1
+  return 0
+}
+trap restore_perf EXIT
+
+# --- Display path ---------------------------------------------------------
+# KMS: the game draws straight to the screen of a DRM device (no X11, no
+# compositor). That is how the R36H port runs and what this port uses when
+# nothing provides a window system. WINIT_KMS=1 forces KMS, WINIT_KMS=0 the
+# Weston path below; WINIT_KMS_DEVICE names the DRM device (default
+# /dev/dri/card0) and WINIT_KMS_SIZE=WxH overrides the size read from sysfs.
+KMS=${WINIT_KMS:-}
+if [ -z "$KMS" ]; then
+  if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ] && [ -e "${WINIT_KMS_DEVICE:-/dev/dri/card0}" ]; then
+    KMS=1
+  else
+    KMS=0
+  fi
+fi
+echo "display: $([ "$KMS" = 1 ] && echo 'KMS (no X11/Wayland)' || echo 'Weston headless')"
+
+if [ "$KMS" != 1 ]; then
 
 if [ "$CFW_NAME" = "ROCKNIX" ] && command -v swaymsg >/dev/null 2>&1; then
   swaymsg seat seat0 hide_cursor 0 2>/dev/null || true
@@ -131,6 +190,7 @@ if [ ! -f "${weston_dir}/westonwrap.sh" ]; then
   sleep 5
   exit 1
 fi
+fi  # KMS: no Weston runtime to mount
 
 # Bundled aarch64 shared libraries (package-portmaster.sh) reach the app
 # through WRAPPED_LIBRARY_PATH at the westonwrap invocation below. A plain
@@ -292,27 +352,54 @@ fi
 # WRAPPED_LIBRARY_PATH is the
 # westonwrap channel for our bundled libs (plain LD_LIBRARY_PATH in the
 # outer env would be replaced by crusty's own paths).
+# Common environment for both display paths: OpenGL (the Mali has no Vulkan
+# ICD), the launcher-picked values and every optional debug variable the
+# horizon.env may have set.
+GAME_ENV=(
+  "HORIZON_GRAPHICS_API=opengl" "WGPU_BACKEND=${WGPU_BACKEND:-gl}"
+  "HORIZON_HOME=$GAMEDIR/home"
+  "HORIZON_SUBMIT_THREAD=${HORIZON_SUBMIT_THREAD:-0}"
+)
+for v in HORIZON_DEBUG_ATLAS HORIZON_DEBUG_HUD HORIZON_DEBUG_HUD_WHITE HORIZON_DEBUG_HUD_READBACK \
+         HORIZON_DEBUG_HUD_NO_COVERAGE HORIZON_DEBUG_HUD_ATLAS_DUMP HORIZON_DEBUG_SHOT_DIR \
+         HORIZON_DEBUG_SHOT_SECONDS HORIZON_NO_AUDIO; do
+  [ -n "${!v:-}" ] && GAME_ENV+=("$v=${!v}")
+done
+GAME_ARGS=(
+  --resources "$RESOURCES_PATH" --game-dir "$GAMEDIR" --home "$GAMEDIR/home"
+  --width 720 --height 720 --render-distance "${HORIZON_RENDER_DISTANCE:-6}"
+  "${SERVER_ARGS[@]}" "${NAME_ARGS[@]}" "${SESSION_ARGS[@]}" --fullscreen
+)
+
+if [ "$KMS" = 1 ]; then
+  echo "Launch: KMS on ${WINIT_KMS_DEVICE:-/dev/dri/card0} (no X11/Wayland)"
+  KMS_ENV=(WINIT_KMS=1)
+  [ -n "${WINIT_KMS_SIZE:-}" ] && KMS_ENV+=("WINIT_KMS_SIZE=$WINIT_KMS_SIZE")
+  env "${GAME_ENV[@]}" "${KMS_ENV[@]}" ./horizon-client "${GAME_ARGS[@]}"
+else
+# Let gptokeyb create its virtual keyboard before weston enumerates input
+# devices: weston configures them only at startup, and a device created after
+# it is never seen (menus get no keyboard input). Wait for the device (up to
+# 20 s) instead of a fixed delay, since gptokeyb's startup time varies.
+for _ in $(seq 1 20); do
+  grep -q "Fake Keyboard" /proc/bus/input/devices && break
+  sleep 1
+done
 $ESUDO env CRUSTY_SHOW_CURSOR=1 WRAPPED_LIBRARY_PATH="$GAMEDIR/libs" $weston_dir/westonwrap.sh headless noop kiosk crusty_x11egl \
-  env WAYLAND_DISPLAY= HORIZON_GRAPHICS_API=opengl WGPU_BACKEND=gl \
-      HORIZON_HOME="$GAMEDIR/home" \
-      HORIZON_SUBMIT_THREAD="${HORIZON_SUBMIT_THREAD:-0}" \
-      ${WGPU_BACKEND:+WGPU_BACKEND="$WGPU_BACKEND"} \
+  env WAYLAND_DISPLAY= "${GAME_ENV[@]}" \
   ./horizon-client \
-    --resources "$RESOURCES_PATH" \
-    --game-dir "$GAMEDIR" \
-    --home "$GAMEDIR/home" \
-    --width 720 --height 720 \
-    --render-distance "${HORIZON_RENDER_DISTANCE:-6}" \
-    "${SERVER_ARGS[@]}" "${NAME_ARGS[@]}" "${SESSION_ARGS[@]}" \
-    --fullscreen
+    "${GAME_ARGS[@]}"
+fi
 
 # Clean up after ourselves
 [ -n "${GPTOKEYB:-}" ] && $ESUDO kill -9 $(pidof gptokeyb) 2>/dev/null
 if [ "$SQUASHFS_MOUNTED" = "1" ]; then
   $ESUDO umount "$ASSETS_DIR" 2>/dev/null
 fi
-$ESUDO $weston_dir/westonwrap.sh cleanup
-if [[ "$PM_CAN_MOUNT" != "N" ]]; then
-    $ESUDO umount "${weston_dir}"
+if [ "$KMS" != 1 ]; then
+  $ESUDO $weston_dir/westonwrap.sh cleanup
+  if [[ "$PM_CAN_MOUNT" != "N" ]]; then
+      $ESUDO umount "${weston_dir}"
+  fi
 fi
 pm_finish
