@@ -92,6 +92,38 @@ pub use device::ImportTextureError;
 ///cbindgen:ignore
 #[cfg(all(not(webgl), any(not(windows), windows_angle)))]
 mod egl;
+// Horizon (R36H port): presentation straight to a KMS screen through GBM, for drivers with no
+// X11 or Wayland window system.
+#[cfg(all(not(webgl), target_os = "linux"))]
+mod gbm_kms;
+#[cfg(all(not(webgl), target_os = "linux"))]
+mod kms_splash;
+#[cfg(not(target_family = "wasm"))]
+mod gl_stats;
+#[cfg(not(target_family = "wasm"))]
+mod gl_busy_copy;
+#[cfg(not(target_family = "wasm"))]
+mod gl_repeats;
+#[cfg(not(target_family = "wasm"))]
+mod gl_gpu_time;
+/// GPU frame times from `WGPU_GLES_GPU_TIME` (the R36H port's Dynamic Resolution reads them).
+#[cfg(not(target_family = "wasm"))]
+pub use self::gl_gpu_time::{on as gpu_time_on, results as gpu_time_results, take_frame_times};
+#[cfg(not(target_family = "wasm"))]
+mod gl_programs;
+/// Shader compile times and what `WGPU_GLES_PROGRAM_CACHE` saved (the R36H port).
+#[cfg(not(target_family = "wasm"))]
+pub use self::gl_programs::programs_made;
+#[cfg(not(target_family = "wasm"))]
+mod shown;
+/// Whether the KMS loading screen covers the game's frames.
+#[cfg(target_os = "linux")]
+pub use self::kms_splash::covering as loading_screen_covers;
+/// When frames reached the screen, on KMS with fenced presentation (the R36H port).
+#[cfg(not(target_family = "wasm"))]
+pub use self::shown::take_shown;
+#[cfg(not(target_family = "wasm"))]
+mod gl_trace;
 #[cfg(all(not(webgl), any(not(windows), windows_angle)))]
 pub use self::egl::{AdapterContext, AdapterContextLock, Instance, Surface};
 
@@ -276,7 +308,7 @@ bitflags::bitflags! {
 
 type BindTarget = u32;
 
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
 enum VertexAttribKind {
     #[default]
     Float, // glVertexAttribPointer
@@ -370,6 +402,8 @@ pub struct Queue {
     shared: Arc<AdapterShared>,
     features: wgt::Features,
     draw_fbo: glow::Framebuffer,
+    /// What may be attached to `draw_fbo`: bit N the colour slot N, bit 63 depth or stencil.
+    attached: core::sync::atomic::AtomicU64,
     copy_fbo: glow::Framebuffer,
     /// Shader program used to clear the screen for [`Workarounds::MESA_I915_SRGB_SHADER_CLEAR`]
     /// devices.
@@ -380,6 +414,10 @@ pub struct Queue {
     temp_query_results: Mutex<Vec<u64>>,
     draw_buffer_count: AtomicU8,
     current_index_buffer: Mutex<Option<glow::Buffer>>,
+    #[cfg(not(target_family = "wasm"))]
+    busy_copy: gl_busy_copy::BusyCopy,
+    /// The GPU was waited for (`gl_busy_copy`) and nothing was drawn since.
+    gpu_idle: core::sync::atomic::AtomicBool,
 }
 
 impl Drop for Queue {
@@ -388,6 +426,8 @@ impl Drop for Queue {
         unsafe { gl.delete_framebuffer(self.draw_fbo) };
         unsafe { gl.delete_framebuffer(self.copy_fbo) };
         unsafe { gl.delete_buffer(self.zero_buffer) };
+        #[cfg(not(target_family = "wasm"))]
+        unsafe { self.busy_copy.destroy(gl) };
     }
 }
 
@@ -407,6 +447,8 @@ pub struct Buffer {
     /// `Buffer` is `Clone`, so the guard is shared via `Arc`
     /// and only fires its callback once every clone is dropped.
     drop_guard: Option<Arc<crate::DropGuard>>,
+    /// Written in pieces while frames draw from it (`gl_busy_copy`).
+    streamed: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -649,14 +691,14 @@ pub struct ShaderModule {
 
 impl crate::DynShaderModule for ShaderModule {}
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 struct VertexFormatDesc {
     element_count: i32,
     element_format: u32,
     attrib_kind: VertexAttribKind,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 struct AttributeDesc {
     location: u32,
     offset: u32,
@@ -1055,6 +1097,10 @@ enum Command {
     InsertDebugMarker(Range<u32>),
     PushDebugGroup(Range<u32>),
     PopDebugGroup,
+    /// A pass begins, with its label (`WGPU_GLES_GPU_TIME`).
+    GpuTimeBegin(Option<Range<u32>>),
+    /// The pass ends (`WGPU_GLES_GPU_TIME`).
+    GpuTimeEnd,
     SetImmediates {
         uniform: ImmediateDesc,
         /// Offset from the start of the `data_bytes`

@@ -598,6 +598,7 @@ impl super::Device {
                 offset_of_current_mapping: 0,
             })),
             drop_guard: crate::DropGuard::from_option(drop_callback).map(Arc::new),
+            streamed: false,
         }
     }
 
@@ -648,13 +649,14 @@ impl super::Device {
         }
     }
 
-    fn create_shader(
+    /// One stage's final GLSL.
+    fn shader_source(
         gl: &glow::Context,
         naga_stage: naga::ShaderStage,
         stage: &crate::ProgrammableStage<super::ShaderModule>,
         context: CompilationContext,
         program: glow::Program,
-    ) -> Result<glow::Shader, crate::PipelineError> {
+    ) -> Result<String, crate::PipelineError> {
         let source = 'outer: {
             use naga::back::glsl;
             let pipeline_options = glsl::PipelineOptions {
@@ -751,7 +753,11 @@ impl super::Device {
             Cow::Owned(output)
         };
 
-        unsafe { Self::compile_shader(gl, &source, naga_stage, stage.module.label.as_deref()) }
+        let mediump = mediump_varyings(stage.entry_point, naga_stage, &source);
+        Ok(match mediump {
+            Some(source) => source.into(),
+            None => source.into_owned(),
+        })
     }
 
     unsafe fn create_pipeline<'a>(
@@ -843,7 +849,7 @@ impl super::Device {
         let mut immediates_items = ArrayVec::<_, { crate::MAX_CONCURRENT_SHADER_STAGES }>::new();
         let mut sampler_map = [None; super::MAX_TEXTURE_SLOTS];
         let mut has_stages = wgt::ShaderStages::empty();
-        let mut shaders_to_delete = ArrayVec::<_, { crate::MAX_CONCURRENT_SHADER_STAGES }>::new();
+        let mut sources = ArrayVec::<_, { crate::MAX_CONCURRENT_SHADER_STAGES }>::new();
         let mut clip_distance_count = 0;
 
         for &(naga_stage, stage) in &shaders {
@@ -861,43 +867,65 @@ impl super::Device {
                 clip_distance_count: &mut clip_distance_count,
             };
 
-            let shader = Self::create_shader(gl, naga_stage, stage, context, program)?;
-            shaders_to_delete.push(shader);
+            let source = Self::shader_source(gl, naga_stage, stage, context, program)?;
+            sources.push((naga_stage, source, stage.module.label.as_deref()));
         }
 
         // Create empty fragment shader if only vertex shader is present
         if has_stages == wgt::ShaderStages::VERTEX {
             let shader_src = format!("#version {glsl_version}\n void main(void) {{}}",);
             log::debug!("Only vertex shader is present. Creating an empty fragment shader",);
-            let shader = unsafe {
-                Self::compile_shader(
-                    gl,
-                    &shader_src,
-                    naga::ShaderStage::Fragment,
-                    Some("(wgpu internal) dummy fragment shader"),
-                )
-            }?;
-            shaders_to_delete.push(shader);
+            sources.push((
+                naga::ShaderStage::Fragment,
+                shader_src,
+                Some("(wgpu internal) dummy fragment shader"),
+            ));
         }
 
-        for &shader in shaders_to_delete.iter() {
-            unsafe { gl.attach_shader(program, shader) };
-        }
-        unsafe { gl.link_program(program) };
+        #[cfg(not(target_family = "wasm"))]
+        let (key, began) = {
+            let stages: Vec<(u8, &str)> = sources
+                .iter()
+                .map(|(stage, source, _)| (*stage as u8, source.as_str()))
+                .collect();
+            (super::gl_programs::key(&stages), std::time::Instant::now())
+        };
+        #[cfg(not(target_family = "wasm"))]
+        let kept = super::gl_programs::load(gl, program, &key);
+        #[cfg(target_family = "wasm")]
+        let kept = false;
 
-        for shader in shaders_to_delete {
-            unsafe { gl.delete_shader(shader) };
-        }
+        if !kept {
+            let mut shaders_to_delete =
+                ArrayVec::<_, { crate::MAX_CONCURRENT_SHADER_STAGES }>::new();
+            for (naga_stage, source, label) in &sources {
+                let shader = unsafe { Self::compile_shader(gl, source, *naga_stage, *label) }?;
+                shaders_to_delete.push(shader);
+            }
+            for &shader in shaders_to_delete.iter() {
+                unsafe { gl.attach_shader(program, shader) };
+            }
+            #[cfg(not(target_family = "wasm"))]
+            super::gl_programs::before_link(gl, program);
+            unsafe { gl.link_program(program) };
 
-        log::debug!("\tLinked program {program:?}");
+            for shader in shaders_to_delete {
+                unsafe { gl.delete_shader(shader) };
+            }
 
-        let linked_ok = unsafe { gl.get_program_link_status(program) };
-        let msg = unsafe { gl.get_program_info_log(program) };
-        if !linked_ok {
-            return Err(crate::PipelineError::Linkage(has_stages, msg));
-        }
-        if !msg.is_empty() {
-            log::debug!("\tLink message: {msg}");
+            log::debug!("\tLinked program {program:?}");
+
+            let linked_ok = unsafe { gl.get_program_link_status(program) };
+            let msg = unsafe { gl.get_program_info_log(program) };
+            if !linked_ok {
+                return Err(crate::PipelineError::Linkage(has_stages, msg));
+            }
+            if !msg.is_empty() {
+                log::debug!("\tLink message: {msg}");
+            }
+            // Before anything is set in it: a binary may carry the uniforms' values.
+            #[cfg(not(target_family = "wasm"))]
+            super::gl_programs::keep(gl, program, key, began);
         }
 
         if !private_caps.contains(PrivateCapabilities::SHADER_BINDING_LAYOUT) {
@@ -975,6 +1003,11 @@ impl crate::Device for super::Device {
         &self,
         desc: &crate::BufferDescriptor,
     ) -> Result<(super::Buffer, wgt::BufferAddress), crate::DeviceError> {
+        #[cfg(not(target_family = "wasm"))]
+        let _part = super::gl_stats::time(super::gl_stats::Part::Buffers);
+        #[cfg(not(target_family = "wasm"))]
+        let began = std::time::Instant::now();
+        let _step = super::gl_trace::step(|| format!("create_buffer {:?} {} bytes {:?}", desc.label, desc.size, desc.usage));
         let target = if desc.usage.contains(wgt::BufferUses::INDEX) {
             glow::ELEMENT_ARRAY_BUFFER
         } else {
@@ -1002,6 +1035,7 @@ impl crate::Device for super::Device {
                         offset_of_current_mapping: 0,
                     })),
                     drop_guard: None,
+                    streamed: false,
                 },
                 desc.size,
             ));
@@ -1096,6 +1130,17 @@ impl crate::Device for super::Device {
         };
 
         self.counters.buffers.add(1);
+        note_allocation("buffer", desc.label, desc.size);
+        // A large one can hold a frame up: the kernel zeroes its pages here.
+        #[cfg(not(target_family = "wasm"))]
+        if began.elapsed().as_millis() >= 5 {
+            log::info!(
+                "GL: buffer {:?} of {} KiB took {} ms to make",
+                desc.label.unwrap_or(""),
+                desc.size >> 10,
+                began.elapsed().as_millis()
+            );
+        }
 
         Ok((
             super::Buffer {
@@ -1108,12 +1153,19 @@ impl crate::Device for super::Device {
                     offset_of_current_mapping: 0,
                 })),
                 drop_guard: None,
+                #[cfg(not(target_family = "wasm"))]
+                streamed: super::gl_busy_copy::is_streamed(desc.label),
+                #[cfg(target_family = "wasm")]
+                streamed: false,
             },
             desc.size,
         ))
     }
 
     unsafe fn destroy_buffer(&self, buffer: super::Buffer) {
+        #[cfg(not(target_family = "wasm"))]
+        let _part = super::gl_stats::time(super::gl_stats::Part::Buffers);
+        let _step = super::gl_trace::step(|| format!("destroy_buffer {:?}", buffer.raw));
         if buffer.drop_guard.is_none() {
             if let Some(raw) = buffer.raw {
                 let gl = &self.shared.context.lock();
@@ -1137,6 +1189,9 @@ impl crate::Device for super::Device {
         buffer: &super::Buffer,
         range: crate::MemoryRange,
     ) -> Result<crate::BufferMapping, crate::DeviceError> {
+        #[cfg(not(target_family = "wasm"))]
+        let _part = super::gl_stats::time(super::gl_stats::Part::Map);
+        let _step = super::gl_trace::step(|| format!("map_buffer {:?} {range:?} flags {:#x}", buffer.raw, buffer.map_flags));
         let is_coherent = buffer.map_flags & glow::MAP_COHERENT_BIT != 0;
         let ptr = match buffer.raw {
             None => {
@@ -1189,6 +1244,9 @@ impl crate::Device for super::Device {
         })
     }
     unsafe fn unmap_buffer(&self, buffer: &super::Buffer) {
+        #[cfg(not(target_family = "wasm"))]
+        let _part = super::gl_stats::time(super::gl_stats::Part::Map);
+        let _step = super::gl_trace::step(|| format!("unmap_buffer {:?}", buffer.raw));
         let gl = &self.shared.context.lock();
         let mut map_state = buffer.map_state.lock();
         if core::mem::replace(&mut map_state.mapped, false) {
@@ -1206,6 +1264,8 @@ impl crate::Device for super::Device {
     where
         I: Iterator<Item = crate::MemoryRange>,
     {
+        #[cfg(not(target_family = "wasm"))]
+        let _part = super::gl_stats::time(super::gl_stats::Part::Map);
         let gl = &self.shared.context.lock();
         let map_state = buffer.map_state.lock();
         if map_state.mapped {
@@ -1234,6 +1294,7 @@ impl crate::Device for super::Device {
         &self,
         desc: &crate::TextureDescriptor,
     ) -> Result<super::Texture, crate::DeviceError> {
+        let _step = super::gl_trace::step(|| format!("create_texture {:?} {:?} {:?} mips {} {:?}", desc.label, desc.size, desc.format, desc.mip_level_count, desc.usage));
         let gl = &self.shared.context.lock();
 
         let render_usage = wgt::TextureUses::COLOR_TARGET
@@ -1456,6 +1517,23 @@ impl crate::Device for super::Device {
         };
 
         self.counters.textures.add(1);
+        {
+            let texel = u64::from(desc.format.block_copy_size(None).unwrap_or(4));
+            let (bw, bh) = desc.format.block_dimensions();
+            let base = u64::from(desc.size.width.div_ceil(bw))
+                * u64::from(desc.size.height.div_ceil(bh))
+                * u64::from(desc.size.depth_or_array_layers)
+                * texel
+                * u64::from(desc.sample_count);
+            // A full mip chain adds a third.
+            let bytes = if desc.mip_level_count > 1 {
+                base * 4 / 3
+            } else {
+                base
+            };
+            note_allocation("texture", desc.label, bytes);
+        }
+        drop(super::gl_trace::step(|| format!("  made {:?} for {:?}", inner, desc.label)));
 
         Ok(super::Texture {
             inner,
@@ -1469,6 +1547,7 @@ impl crate::Device for super::Device {
     }
 
     unsafe fn destroy_texture(&self, texture: super::Texture) {
+        let _step = super::gl_trace::step(|| format!("destroy_texture {:?}", texture.inner));
         if texture.drop_guard.is_none() {
             let gl = &self.shared.context.lock();
             match texture.inner {
@@ -2125,6 +2204,7 @@ impl crate::Device for super::Device {
         if fence.satisfied(wait_value) {
             return Ok(true);
         }
+        let _step = super::gl_trace::step(|| format!("fence wait for {wait_value}, timeout {timeout:?}"));
 
         let gl = &self.shared.context.lock();
         // MAX_CLIENT_WAIT_TIMEOUT_WEBGL is:
@@ -2198,3 +2278,83 @@ impl crate::Device for super::Device {
 unsafe impl Sync for super::Device {}
 #[cfg(send_sync)]
 unsafe impl Send for super::Device {}
+
+/// Bytes of GL buffers and textures made so far (frees not counted): with the large ones
+/// logged, the log shows what a device short of memory was asked for last.
+static ALLOCATED: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+fn note_allocation(kind: &str, label: crate::Label, bytes: u64) {
+    // `WGPU_GLES_MEMORY_LOG_KB`: log from this size on (2 MiB when unset).
+    static FROM: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    let from = *FROM.get_or_init(|| {
+        std::env::var("WGPU_GLES_MEMORY_LOG_KB")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .map_or(2 << 20, |kb| kb << 10)
+    });
+    let total = ALLOCATED.fetch_add(bytes, Ordering::Relaxed) + bytes;
+    if bytes >= from {
+        log::info!(
+            "GL memory: {kind} {:?} {:.1} MiB, {} KiB (made so far: {} MiB)",
+            label.unwrap_or(""),
+            bytes as f64 / f64::from(1 << 20),
+            bytes >> 10,
+            total >> 20
+        );
+    }
+}
+
+/// The entry points whose varyings go at medium precision (`WGPU_GLES_MEDIUMP_VARYINGS`, a
+/// comma-separated list of entry point names). Off by default.
+fn mediump_entry_points() -> &'static [String] {
+    static NAMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| {
+        let names: Vec<String> = std::env::var("WGPU_GLES_MEDIUMP_VARYINGS")
+            .unwrap_or_default()
+            .split(',')
+            .map(|n| n.trim().to_string())
+            .filter(|n| !n.is_empty())
+            .collect();
+        if !names.is_empty() {
+            log::info!("GL: medium precision varyings in {}", names.join(", "));
+        }
+        names
+    })
+}
+
+/// Declares the float varyings between the vertex and fragment stages of the listed entry points
+/// `mediump`. A tiler (Mali) writes each vertex's varyings to memory and reads them back for its
+/// pixels; at medium precision they are half the size, and the vertex work the R36H's GPU is
+/// short of moves half the bytes. GLSL ES 3.00 and later don't need the two stages to agree on
+/// precision (GLSL ES 3.00, 4.5.3), so either stage may be listed alone. Integer (`flat`)
+/// varyings are left alone.
+fn mediump_varyings(entry_point: &str, stage: naga::ShaderStage, source: &str) -> Option<String> {
+    let names = mediump_entry_points();
+    if names.is_empty() || !names.iter().any(|n| n == entry_point) {
+        return None;
+    }
+    let qualifier = match stage {
+        naga::ShaderStage::Vertex => " out ",
+        naga::ShaderStage::Fragment => " in ",
+        _ => return None,
+    };
+    let mut changed = 0;
+    let mut out = String::with_capacity(source.len() + 64);
+    for line in source.lines() {
+        let float = [" vec2 ", " vec3 ", " vec4 ", " float "]
+            .iter()
+            .find(|ty| line.contains(&format!("{}{}", qualifier.trim_end(), ty)));
+        if let Some(ty) = float.filter(|_| {
+            line.contains("_vs2fs_location") && !line.contains("flat ") && !line.contains("mediump")
+        }) {
+            let declared = format!("{}{}", qualifier.trim_end(), ty);
+            out.push_str(&line.replacen(&declared, &format!("{} mediump{}", qualifier.trim_end(), ty), 1));
+            changed += 1;
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    log::debug!("GL: {entry_point}: {changed} varyings at medium precision");
+    (changed > 0).then_some(out)
+}
