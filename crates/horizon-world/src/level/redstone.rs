@@ -18,6 +18,7 @@ use horizon_core::{
 };
 
 mod experimental;
+mod non_locational;
 
 const SIGNAL_ORDER: [Direction; 6] = [
     Direction::Down,
@@ -187,6 +188,10 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         orientation: Option<super::orientation::Orientation>,
         update_shape: bool,
     ) {
+        if non_locational::enabled() {
+            self.non_locational_wire_update(pos, state, orientation, update_shape);
+            return;
+        }
         if self.level.redstone_experiments() {
             self.experimental_wire_update(pos, orientation, update_shape);
             return;
