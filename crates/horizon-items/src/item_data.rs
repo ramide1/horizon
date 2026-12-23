@@ -3270,7 +3270,45 @@ fn decode_component_patch(
         }
         data.other.sort_by(|a, b| a.0.cmp(&b.0));
     }
-    (damage, (!data.is_empty()).then(|| Arc::new(data)))
+    (damage, (!data.is_empty()).then(|| intern_stack_data(data)))
+}
+
+/// Most buckets the stack-data intern table keeps before it is dropped:
+/// 4k buckets are at most a few hundred KiB of weak entries, and the table
+/// is only there to share equal data, so dropping it is always safe.
+const MAX_INTERNED: usize = 1 << 12;
+
+/// Identical decoded component sets share one allocation, so a chest of equal
+/// stacks holds one `StackData` instead of one per stack (FerriteCore's
+/// component deduplication). The table holds weak entries: it never keeps data
+/// alive, dead entries are pruned as their bucket is met, and the whole table
+/// is dropped when it grows past [`MAX_INTERNED`] buckets so a session that
+/// decodes millions of distinct stacks cannot grow it without bound.
+fn intern_stack_data(data: StackData) -> Arc<StackData> {
+    use horizon_core::fast_hash::{FxHashMap, FxHasher};
+    use std::hash::{Hash, Hasher};
+    use std::sync::{Mutex, OnceLock, Weak};
+    static TABLE: OnceLock<Mutex<FxHashMap<u64, Vec<Weak<StackData>>>>> = OnceLock::new();
+    let data = Arc::new(data);
+    let table = TABLE.get_or_init(Default::default);
+    let mut table = table.lock().unwrap_or_else(|poison| poison.into_inner());
+    let mut hasher = FxHasher::default();
+    data.hash(&mut hasher);
+    let hash = hasher.finish();
+    if table.len() > MAX_INTERNED && !table.contains_key(&hash) {
+        table.clear();
+    }
+    let bucket = table.entry(hash).or_default();
+    bucket.retain(|weak| weak.strong_count() > 0);
+    for weak in bucket.iter() {
+        if let Some(existing) = weak.upgrade()
+            && *existing == *data
+        {
+            return existing;
+        }
+    }
+    bucket.push(Arc::downgrade(&data));
+    data
 }
 
 /// `decode_components` with the item id known, so a component value equal to
@@ -6101,7 +6139,7 @@ mod tests {
             }
             data.other.sort_by(|a, b| a.0.cmp(&b.0));
         }
-        (damage, (!data.is_empty()).then(|| Arc::new(data)))
+        (damage, (!data.is_empty()).then(|| intern_stack_data(data)))
     }
     /// Components as saved: none, one kept ID, every modelled ID, and IDs the
     /// model keeps in `other`, one of them with a non-ASCII unit.
@@ -6165,6 +6203,28 @@ mod tests {
             );
         }
         assert_eq!(decode_components(None), baseline_decode_components(None));
+    }
+    /// Equal decoded component sets share one allocation, different ones do
+    /// not, and writing to a shared stack copies instead of changing both.
+    #[test]
+    fn equal_decoded_component_sets_share_one_allocation() {
+        let parse = |text: &str| horizon_core::nbt::parse_snbt(text).unwrap().0;
+        let shared = parse(r#"{"minecraft:custom_data":{fixture:"shared"}}"#);
+        let (_, first) = decode_components(Some(&shared));
+        let (_, second) = decode_components(Some(&shared));
+        let (first, second) = (first.expect("data"), second.expect("data"));
+        assert!(Arc::ptr_eq(&first, &second));
+
+        let other = parse(r#"{"minecraft:custom_data":{fixture:"other"}}"#);
+        let (_, third) = decode_components(Some(&other));
+        assert!(!Arc::ptr_eq(&first, &third.expect("data")));
+
+        let mut stack = ItemStack::new("minecraft:paper", 1);
+        stack.extra = Some(Arc::clone(&first));
+        let mut copy = stack.clone();
+        copy.data_mut().repair_cost = 7;
+        assert_eq!(stack.extra.expect("data").repair_cost, 0);
+        assert_eq!(copy.extra.expect("data").repair_cost, 7);
     }
     /// `decode_components` against the per-ID lookups, over the cases above. 25
     /// measured rounds alternate order and report the median microseconds per
