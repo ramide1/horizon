@@ -1359,3 +1359,60 @@ fn glyphs_follow_the_vendor() {
     );
     assert_eq!(GlyphStyle::of_device(Some(0x0f0d), None), GlyphStyle::Xbox);
 }
+
+#[test]
+fn console_crafting_takes_x_and_puts_swap_hands_on_the_dial() {
+    use crate::radial::{RadialAction, Slot};
+    let swap = Slot::Action(RadialAction::SwapOffhand);
+    let mut s = PadSettings::default();
+    assert_eq!(s.binding(CRAFTING), None);
+    s.set_legacy_crafting(true);
+    assert!(s.legacy_crafting);
+    assert_eq!(s.binding(CRAFTING), Some(Button::West));
+    assert_eq!(s.binding("key.swapOffhand"), None);
+    assert!(s.radial.page(0).slots().contains(&&swap));
+    // Saved and read back: the setting, X and the dial stay.
+    let read = PadSettings::parse(&s.serialize());
+    assert!(read.legacy_crafting);
+    assert_eq!(read.binding(CRAFTING), Some(Button::West));
+    assert!(read.radial.page(0).slots().contains(&&swap));
+    // Off: X is Swap Hands again; the dial keeps its slot.
+    s.set_legacy_crafting(false);
+    assert_eq!(s.binding(CRAFTING), None);
+    assert_eq!(s.binding("key.swapOffhand"), Some(Button::West));
+    assert!(s.radial.page(0).slots().contains(&&swap));
+}
+
+#[test]
+fn console_crafting_keeps_x_on_swap_hands_when_nothing_opens_the_dial() {
+    let mut s = PadSettings::default();
+    s.bind(RADIAL, None);
+    s.set_legacy_crafting(true);
+    assert!(s.legacy_crafting);
+    assert_eq!(s.binding(CRAFTING), None);
+    assert_eq!(s.binding("key.swapOffhand"), Some(Button::West));
+}
+
+#[test]
+fn each_grids_screen_choice_is_kept_in_the_file() {
+    let mut s = PadSettings::default();
+    assert!(s.legacy_view("crafting_table") && !s.legacy_view("inventory"));
+    s.legacy_views.insert("crafting_table".into(), false);
+    s.legacy_views.insert("inventory".into(), true);
+    let read = PadSettings::parse(&s.serialize());
+    assert!(!read.legacy_view("crafting_table"));
+    assert!(read.legacy_view("inventory"));
+    // A view name this game doesn't know leaves the default.
+    let odd = PadSettings::parse("legacyViews:crafting_table=sideways,inventory=console\n");
+    assert!(odd.legacy_view("crafting_table") && odd.legacy_view("inventory"));
+}
+
+#[test]
+fn console_crafting_leaves_an_x_the_player_rebound() {
+    let mut s = PadSettings::default();
+    s.bind("key.jump", Some(Button::West));
+    s.set_legacy_crafting(true);
+    assert!(s.legacy_crafting);
+    assert_eq!(s.binding(CRAFTING), None);
+    assert_eq!(s.actions_of(Button::West), ["key.jump", "key.swapOffhand"]);
+}
