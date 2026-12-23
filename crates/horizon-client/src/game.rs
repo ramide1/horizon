@@ -1455,6 +1455,8 @@ struct Game<'a> {
     /// it, so redraw passes that draw nothing fold into the next shown frame.
     /// `previous` above stays per-pass for the simulation delta.
     last_presented: horizon_client::perf_overlay::PresentedClock,
+    /// What moves the world on a display with a clock of its own (`HORIZON_DISPLAY_CLOCK`).
+    display_clock: horizon_client::display_clock::DisplayClock,
     /// FramerateLimitTracker.latestInputTime.
     last_input: Instant,
     /// Controllers (Horizon's own).
@@ -11373,6 +11375,11 @@ impl Game<'_> {
                         return Ok(());
                     }
                     let exporting = self.export.is_some();
+                    // At a limit below the display's rate (a player away, a menu) its frames
+                    // are not one a refresh.
+                    let full_rate =
+                        !exporting && self.title.is_none() && self.display_clock.full_rate;
+                    let wall = self.display_clock.begin(now, wall, full_rate);
                     let step = match self.export_begin_frame() {
                         Ok(step) => step,
                         Err(error) => {
@@ -11460,6 +11467,7 @@ impl Game<'_> {
                         self.framerate_limit_and_cap()
                     };
                     self.framerate_limit_answer = Some(framerate_limit);
+                    self.display_clock.full_rate = framerate_limit.value >= 60;
                     let rendered = if exporting {
                         self.shader_overlay_frame = false;
                         self.export.is_some() && self.export_draw()
@@ -11548,8 +11556,12 @@ impl Game<'_> {
                         self.frame_stats.record_gpu(&r.gpu_times);
                         r.gpu_times.clear();
                     }
+                    if rendered && !exporting {
+                        self.display_clock.drawn();
+                    }
                     if !exporting {
                         self.limit_frame(framerate_limit.value);
+                        self.display_clock.wait();
                     }
                     let paused = self.pauses_game();
                     if paused != self.pause {
@@ -12009,6 +12021,7 @@ impl<'a> Game<'a> {
             spectator_gui: Default::default(),
             previous: now,
             last_presented: horizon_client::perf_overlay::PresentedClock::new(now),
+            display_clock: horizon_client::display_clock::DisplayClock::new(now),
             last_input: now,
             pad: Default::default(),
             input_source: play_input::input_source(role),

@@ -5966,6 +5966,7 @@ impl Renderer {
             log::info!("Horizon renderer: rebuild stage: construction done");
         }
         reuse.finish(generation);
+        log_programs_made(&adapter);
         if previous.is_some() {
             log::info!(
                 "Horizon renderer: rebuilt on the same device ({} shader modules, layouts and pipelines kept)",
@@ -6710,6 +6711,7 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("Horizon atlas patches"),
             });
+        self.hud.forget_patches();
         self.hud
             .upload_patches(&mut self.uploads, &mut encoder, &self.handed_patches);
         self.uploads.finish(&encoder);
@@ -10472,6 +10474,7 @@ impl Renderer {
                         label: Some("Horizon atlas patches"),
                     })
             });
+            self.hud.forget_patches();
             self.hud
                 .upload_patches(&mut self.uploads, &mut encoder, &frame.hud.patches);
             self.uploads.finish(&encoder);
@@ -18256,4 +18259,32 @@ fn gl_frame_times(out: &mut Vec<f32>) {
     wgpu_hal::gles::take_frame_times(out);
     #[cfg(any(target_os = "macos", target_family = "wasm"))]
     let _ = out;
+}
+
+/// When frames reached the screen since the last call, oldest first, waiting up to `wait` for
+/// one: only where GL presents straight to the display (KMS, the R36H port).
+pub fn take_shown(out: &mut Vec<std::time::Instant>, wait: std::time::Duration) {
+    #[cfg(not(any(target_os = "macos", target_family = "wasm")))]
+    wgpu_hal::gles::take_shown(out, wait);
+    #[cfg(any(target_os = "macos", target_family = "wasm"))]
+    let _ = (out, wait);
+}
+
+/// Whether a loading screen of the display's own hides the game's frames (KMS, the R36H port):
+/// what the game draws then nobody sees.
+pub fn loading_screen_covers() -> bool {
+    #[cfg(target_os = "linux")]
+    return wgpu_hal::gles::loading_screen_covers();
+    #[cfg(not(target_os = "linux"))]
+    false
+}
+
+/// What the GL backend spent making programs since the last call, for the start's log.
+fn log_programs_made(adapter: &wgpu::Adapter) {
+    #[cfg(not(any(target_os = "macos", target_family = "wasm")))]
+    if adapter.get_info().backend == wgpu::Backend::Gl {
+        log::info!("Horizon renderer: {}", wgpu_hal::gles::programs_made());
+    }
+    #[cfg(any(target_os = "macos", target_family = "wasm"))]
+    let _ = adapter;
 }
