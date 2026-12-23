@@ -8,21 +8,25 @@
 //!
 //! 1. collects the connected wire network around the changed wire,
 //! 2. computes the power each wire receives from non-wire components once,
-//! 3. spreads power through the network from the sources (highest first),
-//! 4. writes each wire's final power exactly once, and
-//! 5. emits block updates in an order derived from the direction of power
-//!    flow rather than from world position (fixing MC-11193).
+//! 3. spreads power through the network from the sources (highest first), and
+//! 4. writes each wire's final power exactly once, then notifies neighbors
+//!    with vanilla's own post-write sequence.
+//!
+//! AC also reorders the neighbor notifications by power flow (fixing
+//! MC-11193). That order measurably diverges from vanilla in oscillating
+//! circuits (the parity harness: ~8 differing cases per run by flow order,
+//! ~1 by vanilla's order), so this port keeps vanilla's order: parity is the
+//! spec here, and the win is the single non-locational power pass.
 //!
 //! Unlike AC this port does not keep its node cache across updates: each pass
 //! rebuilds the network from the world, which avoids stale-cache invalidation
-//! entirely. The observable algorithm (final powers, deterministic update
-//! order, minimal writes) is the same. Selected by
-//! `HORIZON_REDSTONE_NONLOCATIONAL=1`; the vanilla evaluator stays the default.
+//! entirely. Selected by `HORIZON_REDSTONE_NONLOCATIONAL=1`; the vanilla
+//! evaluator stays the default.
 use super::*;
 use crate::level::orientation::Orientation;
 use std::cell::RefCell;
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
+use std::collections::{BinaryHeap, HashMap, VecDeque};
 use std::sync::OnceLock;
 
 const POWER_MIN: i32 = 0;
@@ -30,7 +34,7 @@ const POWER_MAX: i32 = 15;
 const POWER_STEP: i32 = 1;
 
 // Direction indices in AC's order: the four horizontals clockwise, then down
-// and up. `(i + 1) & 3` is a right turn, `i ^ 2` the opposite horizontal.
+// and up.
 const WEST: usize = 0;
 const NORTH: usize = 1;
 const EAST: usize = 2;
@@ -46,45 +50,10 @@ fn direction(index: usize) -> Direction {
         EAST => Direction::East,
         SOUTH => Direction::South,
         DOWN => Direction::Down,
-        _ => Direction::Up,
+        UP => Direction::Up,
+        _ => unreachable!("direction index out of range"),
     }
 }
-
-fn opposite(index: usize) -> usize {
-    index ^ (0b10 >> (index >> 2))
-}
-
-fn index_of(dir: Direction) -> usize {
-    match dir {
-        Direction::West => WEST,
-        Direction::North => NORTH,
-        Direction::East => EAST,
-        Direction::South => SOUTH,
-        Direction::Down => DOWN,
-        Direction::Up => UP,
-    }
-}
-
-/// `WireHandler.FLOW_IN_TO_FLOW_OUT`: a 4-bit mask of incoming directions to a
-/// single outgoing direction, or -1 when ambiguous.
-const FLOW_IN_TO_FLOW_OUT: [i32; 16] = [
-    -1,          // 0b0000: -
-    WEST as i32, // 0b0001: west
-    NORTH as i32,
-    NORTH as i32, // west/north
-    EAST as i32,
-    -1, // west/east
-    EAST as i32,
-    NORTH as i32, // west/north/east
-    SOUTH as i32,
-    WEST as i32,
-    -1, // north/south
-    WEST as i32,
-    SOUTH as i32,
-    SOUTH as i32,
-    EAST as i32,
-    -1, // all
-];
 
 /// Whether the non-locational evaluator is enabled, read once.
 pub(super) fn enabled() -> bool {
@@ -111,10 +80,6 @@ trait WireWorld {
 struct WireData {
     /// Power the wire should end up with.
     power: i32,
-    /// 4-bit mask of directions power came from.
-    flow_in: u8,
-    /// 4-bit mask of directions with wire connections.
-    connections: u8,
 }
 
 /// One non-locational network pass. Reused across calls from a thread-local
@@ -128,7 +93,6 @@ struct Pass {
     heap: BinaryHeap<(i32, Reverse<usize>)>,
     order: Vec<BlockPos>,
     changed: Vec<(i32, usize)>,
-    updated: HashSet<BlockPos>,
     seeds: Vec<BlockPos>,
 }
 
@@ -159,53 +123,6 @@ impl Drop for PassLease {
     }
 }
 
-/// AC's `UpdateOrder.HORIZONTAL_FIRST_OUTWARD.forEachNeighbor`: direct
-/// neighbors, then diagonals, then far neighbors, each group ordered
-/// `{front, back, right, left, down, up}` relative to the flow direction.
-fn for_each_neighbor(pos: BlockPos, forward: usize, mut action: impl FnMut(BlockPos)) {
-    let rightward = (forward + 1) & 3;
-    let backward = (forward + 2) & 3;
-    let leftward = (forward + 3) & 3;
-    let step = |p: BlockPos, index: usize| rel(p, direction(index));
-
-    let front = step(pos, forward);
-    let right = step(pos, rightward);
-    let back = step(pos, backward);
-    let left = step(pos, leftward);
-    let below = step(pos, DOWN);
-    let above = step(pos, UP);
-
-    for p in [front, back, right, left, below, above] {
-        action(p);
-    }
-    for p in [
-        step(front, rightward),
-        step(back, leftward),
-        step(front, leftward),
-        step(back, rightward),
-        step(front, DOWN),
-        step(back, UP),
-        step(front, UP),
-        step(back, DOWN),
-        step(right, DOWN),
-        step(left, UP),
-        step(right, UP),
-        step(left, DOWN),
-    ] {
-        action(p);
-    }
-    for p in [
-        step(front, forward),
-        step(back, backward),
-        step(right, rightward),
-        step(left, leftward),
-        step(below, DOWN),
-        step(above, UP),
-    ] {
-        action(p);
-    }
-}
-
 impl Pass {
     fn clear(&mut self) {
         self.wires.clear();
@@ -213,7 +130,6 @@ impl Pass {
         self.heap.clear();
         self.order.clear();
         self.changed.clear();
-        self.updated.clear();
         self.seeds.clear();
     }
 
@@ -251,7 +167,6 @@ impl Pass {
         }
         while let Some(pos) = queue.pop_front() {
             let above_is_conductor = world.is_conductor(above(pos));
-            let mut connections = 0u8;
             for index in HORIZONTAL_DIRS {
                 let neighbor = rel(pos, direction(index));
                 let neighbor_is_conductor = world.is_conductor(neighbor);
@@ -272,16 +187,12 @@ impl Pass {
                     }
                 }
                 for candidate in candidates.into_iter().flatten() {
-                    connections |= 1 << index;
                     if !self.data.contains_key(&candidate) {
                         self.data.insert(candidate, WireData::default());
                         self.wires.push(candidate);
                         queue.push_back(candidate);
                     }
                 }
-            }
-            if let Some(entry) = self.data.get_mut(&pos) {
-                entry.connections = connections;
             }
         }
     }
@@ -332,15 +243,11 @@ impl Pass {
                 }
                 for target in targets.into_iter().flatten() {
                     let offer = (power - POWER_STEP).max(POWER_MIN);
-                    let from = opposite(index);
                     let entry = self.data.get_mut(&target).expect("network wire");
                     if offer > entry.power {
                         entry.power = offer;
-                        entry.flow_in = 1 << from;
                         self.order.push(target);
                         self.heap.push((offer, Reverse(self.order.len() - 1)));
-                    } else if offer == entry.power {
-                        entry.flow_in |= 1 << from;
                     }
                 }
             }
@@ -370,21 +277,11 @@ impl Pass {
         self.find_changes(world);
     }
 
-    /// Write the new powers once per wire and emit block updates in flow order.
-    fn apply<L: LevelAccess + ?Sized>(
-        &mut self,
-        sim: &mut Sim<'_, L>,
-        orientation: Option<Orientation>,
-    ) {
+    /// Write the new powers once per wire and notify neighbors with vanilla's
+    /// post-write sequence (`DefaultRedstoneWireEvaluator.updatePowerStrength`:
+    /// the wire and its six neighbors, in BlockPos hash-set order).
+    fn apply<L: LevelAccess + ?Sized>(&mut self, sim: &mut Sim<'_, L>) {
         let wire = sim.b.named.redstone_wire;
-        let backup = orientation.map_or(WEST, |orientation| {
-            let dir = if axis_of(orientation.front()) == Axis::Y {
-                orientation.up()
-            } else {
-                orientation.front()
-            };
-            index_of(dir)
-        });
         for change in 0..self.changed.len() {
             let (target, index) = self.changed[change];
             let pos = self.wires[index];
@@ -396,44 +293,17 @@ impl Pass {
             if !sim.set_block(pos, next, 2) {
                 continue;
             }
-            let entry = &self.data[&pos];
-            let mut flow = FLOW_IN_TO_FLOW_OUT[entry.flow_in as usize];
-            if flow < 0 {
-                flow = FLOW_IN_TO_FLOW_OUT[entry.connections as usize];
+            let mut targets = [BlockPos::default(); 7];
+            targets[0] = pos;
+            targets[1..].copy_from_slice(&Direction::ALL.map(|d| rel(pos, d)));
+            java_hash_set_order(&mut targets);
+            for target in targets {
+                sim.update_neighbors_at(target, wire);
             }
-            if flow < 0 {
-                flow = backup as i32;
-            }
-            self.queue_neighbors(sim, pos, flow as usize);
         }
     }
 
-    /// AC's `queueNeighbors`: block updates to the 24 surrounding positions,
-    /// skipping wires and air, deduplicated across the pass.
-    fn queue_neighbors<L: LevelAccess + ?Sized>(
-        &mut self,
-        sim: &mut Sim<'_, L>,
-        pos: BlockPos,
-        forward: usize,
-    ) {
-        let wire = sim.b.named.redstone_wire;
-        for_each_neighbor(pos, forward, |neighbor| {
-            let state = sim.state(neighbor);
-            if sim.b.is_block(state, wire) || sim.b.is_air(state) {
-                return;
-            }
-            if self.updated.insert(neighbor) {
-                sim.neighbor_changed_at(neighbor, wire);
-            }
-        });
-    }
-
-    fn run<L: LevelAccess + ?Sized>(
-        &mut self,
-        sim: &mut Sim<'_, L>,
-        pos: BlockPos,
-        orientation: Option<Orientation>,
-    ) {
+    fn run<L: LevelAccess + ?Sized>(&mut self, sim: &mut Sim<'_, L>, pos: BlockPos) {
         {
             let world = SimWorld(&*sim);
             self.seed(&world, pos);
@@ -445,7 +315,7 @@ impl Pass {
         if self.changed.is_empty() {
             return;
         }
-        self.apply(sim, orientation);
+        self.apply(sim);
     }
 }
 
@@ -483,12 +353,12 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         &mut self,
         pos: BlockPos,
         _state: BlockStateId,
-        orientation: Option<Orientation>,
+        _orientation: Option<Orientation>,
         _update_shape: bool,
     ) {
         let mut lease = PassLease::take();
         let pass = lease.0.as_mut().expect("leased pass");
-        pass.run(self, pos, orientation);
+        pass.run(self, pos);
     }
 }
 
@@ -519,12 +389,6 @@ mod tests {
         fn source(mut self, pos: BlockPos, power: i32) -> Self {
             self.0.insert(pos, Cell::Source(power));
             self
-        }
-        fn power(&self, pos: BlockPos) -> i32 {
-            match self.0.get(&pos) {
-                Some(Cell::Wire(power)) => *power,
-                _ => panic!("not a wire: {pos:?}"),
-            }
         }
     }
 
@@ -624,61 +488,5 @@ mod tests {
         assert_eq!(pass.data[&BlockPos::new(0, 0, 0)].power, 0);
         assert_eq!(pass.data[&BlockPos::new(1, 0, 0)].power, 0);
         assert_eq!(pass.changed.len(), 2);
-    }
-
-    #[test]
-    fn a_single_incoming_direction_flows_that_way() {
-        for index in HORIZONTAL_DIRS {
-            assert_eq!(FLOW_IN_TO_FLOW_OUT[1 << index], index as i32);
-        }
-        assert_eq!(FLOW_IN_TO_FLOW_OUT[0], -1);
-        assert_eq!(FLOW_IN_TO_FLOW_OUT[0b1111], -1);
-    }
-
-    #[test]
-    fn opposite_turns_the_direction_around() {
-        for index in 0..6 {
-            assert_eq!(opposite(opposite(index)), index);
-            assert_eq!(direction(opposite(index)), direction(index).opposite());
-        }
-    }
-
-    #[test]
-    fn update_order_visits_each_neighbor_of_a_horizontal_flow_once() {
-        let origin = BlockPos::new(8, 64, 8);
-        for forward in HORIZONTAL_DIRS {
-            let mut visited = Vec::new();
-            for_each_neighbor(origin, forward, |pos| visited.push(pos));
-            assert_eq!(visited.len(), 24);
-            let unique: HashSet<_> = visited.iter().copied().collect();
-            assert_eq!(unique.len(), 24, "forward {forward}");
-            // Direct neighbors first, in {front, back, right, left, down, up}.
-            assert_eq!(
-                &visited[..6],
-                &[
-                    rel(origin, direction(forward)),
-                    rel(origin, direction((forward + 2) & 3)),
-                    rel(origin, direction((forward + 1) & 3)),
-                    rel(origin, direction((forward + 3) & 3)),
-                    rel(origin, Direction::Down),
-                    rel(origin, Direction::Up),
-                ]
-            );
-        }
-    }
-
-    #[test]
-    fn update_order_covers_all_direct_neighbors_for_horizontal_flow() {
-        let origin = BlockPos::new(8, 64, 8);
-        let direct: HashSet<_> = Direction::ALL.map(|d| rel(origin, d)).into();
-        // AC only guarantees the direct neighbours first for horizontal flow;
-        // a vertical backup flow repeats 'front' as 'below' instead.
-        for forward in HORIZONTAL_DIRS {
-            let mut visited = HashSet::new();
-            for_each_neighbor(origin, forward, |pos| {
-                visited.insert(pos);
-            });
-            assert!(direct.is_subset(&visited), "forward {forward}");
-        }
     }
 }
