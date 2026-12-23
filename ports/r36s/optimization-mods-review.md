@@ -58,9 +58,28 @@ de los `package-info` de cada paquete):
 
 Aplicación a Horizon: la mayoría son algoritmos preservadores de
 comportamiento. Horizon ya tiene activation range de mobs
-(HORIZON_MOB_ACTIVATION, portado del R36H). Prioridad alta: hopper
-sleeping/caching, block entity sleeping, heightmap combinado, tick scheduler,
-path node cache y explosiones.
+(HORIZON_MOB_ACTIVATION, portado del R36H) y espaciado de spawns
+(HORIZON_SPAWN_EVERY). Auditoría del 2026-12-23 contra 26.4.1: las
+optimizaciones de ticking que quedaban ya están implementadas en el árbol:
+
+- Hopper sleeping/caching: `sleep_idle_hopper` + wakes por items, vehículos,
+  contenedores, block updates y `tickedGameTime` entre hoppers
+  (`machines/mod.rs`).
+- Block entity sleeping: hornos, campfires, brewing stands y hoppers
+  (`BlockEntities::sleep`, con el ciclo de despertar correspondiente).
+- Heightmaps combinados: no aplica, Horizon no mantiene los 4 heightmaps por
+  escritura; los construye lazy por columna y marca solo las columnas stale
+  (`horizon-client-render/src/chunk.rs`, `Heights`).
+- Tick scheduler empaquetado: `LevelTicks` en `horizon-core` ya usa índice de
+  deadlines, heap de chunks y arenas con dedupe.
+- Path type cache: `PathTypeCache` (seqlock) activo en el lado servidor.
+- Random block ticking: máscara por sección para saltar secciones vacías.
+
+Quedan como gaps menores frente a Lithium (bajo valor, sin verificación
+posible en este checkout): shulker animation sleeping y sleeping de crafters;
+los sculk sensors no lo necesitan porque usan scheduled ticks solo mientras
+están activos. Prioridad alta restante: explosiones (raycast de bloques y
+entidades).
 
 ### Alternate Current (MIT) - redstone
 Implementación no-locacional de redstone dust: minimiza chequeos de
