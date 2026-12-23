@@ -86,7 +86,7 @@ python3 tools/lang_coverage.py --summary --show-keys
 Everything above is upstream's guidance and still applies. These are the fork-only facts:
 
 - **Remotes:** `origin` is `github.com/ramide1/horizon` (this fork); `upstream` is `horizon-rust/horizon`. Never push to `upstream`.
-- **Sync upstream before other work:** rebase (never merge) onto `upstream/maintainer/26.4-consolidated`, after `git branch backup/pre-<sha>-<head>`; never force-push. Resolve conflicts keeping both sides, then `cargo check -p horizon-game`.
+- **Sync upstream before other work:** rebase (never merge) onto `upstream/main`, after `git branch backup/pre-<sha>-<head>`; never force-push. Resolve conflicts keeping both sides, then `cargo check -p horizon-game`.
 - **AGENTS.md/README.md/docs are upstream files that get rebased:** keep fork-only notes in this section or under `ports/`, not scattered through upstream text.
 - **The `horizon-client` binary belongs to the `horizon-game` package:** `cargo build -p horizon-client` only builds the lib; build/run with `-p horizon-game`.
 - **rustc 1.97 is required** (Cargo.lock/wasmtime) even though the workspace declares 1.95; CI pins 1.97.0.
