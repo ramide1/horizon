@@ -29,8 +29,6 @@ on:
       - tools/crowdin_import.py
       - tools/l10n_merge_guard.py
       - .github/workflows/crowdin.yml
-  schedule:
-    - cron: "23 4 * * *"
   workflow_dispatch:
     inputs:
       mode:

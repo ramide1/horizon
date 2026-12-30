@@ -6,8 +6,6 @@ name: needs info
 # On GitHub's runners: the token writes issues (docs/ci-runners.md "What stays on GitHub, and why"). It checks out
 # main's script only and reads the API; nothing from an issue runs.
 on:
-  schedule:
-    - cron: "17 6 * * *"
   workflow_dispatch:
 permissions:
   contents: read

@@ -6,9 +6,6 @@ name: parity-main
 # failing harnesses run again at HEAD (tools/parity_main.py verdict): the run passes when they all pass then. The search
 # for the merge that broke them is not part of this run (tools/parity_main.py bisect, by hand).
 on:
-  schedule:
-    # 02:17 in Berlin's winter, when few merges land: it takes 4-6 hours.
-    - cron: '17 1 * * *'
   workflow_dispatch:
 permissions:
   contents: read

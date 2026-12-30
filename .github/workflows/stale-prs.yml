@@ -7,8 +7,6 @@ name: stale pull requests
 # On Blacksmith's runners: the token writes pull requests and holds no secret (docs/ci-runners.md). It checks out
 # main's script only and reads the API; no pull request's code runs.
 on:
-  schedule:
-    - cron: "37 6 * * *"
   workflow_dispatch:
     inputs:
       dry_run:

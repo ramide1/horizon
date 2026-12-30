@@ -3,8 +3,6 @@ name: parity catch-up
 # none, and when no push follows, the newest commits would stay without one and no Nightly could take them
 # (docs/ci-runners.md#hosted-parity). The run it asks for keeps the same 3 hours, so this adds none beyond that rhythm.
 on:
-  schedule:
-    - cron: '23 * * * *'
   workflow_dispatch:
 permissions:
   contents: read

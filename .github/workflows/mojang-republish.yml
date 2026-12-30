@@ -4,8 +4,6 @@ name: mojang republish
 # (tools/ci/mojang_republish.py). Reads only Mojang's public manifest.
 #   gh workflow run "mojang republish" -f dry_run=true
 on:
-  schedule:
-    - cron: '23 * * * *'  # hourly: a republished JSON breaks horizon-prepare for every new player until accepted
   workflow_dispatch:
     inputs:
       dry_run:
