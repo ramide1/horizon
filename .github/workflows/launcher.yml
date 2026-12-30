@@ -77,8 +77,6 @@ on:
       - 'packaging/linux/**'
       - 'packaging/macos/**'
       - '.github/workflows/launcher.yml'
-  schedule:
-    - cron: '7-59/10 * * * *'
   workflow_dispatch:
     inputs:
       dry_run:
